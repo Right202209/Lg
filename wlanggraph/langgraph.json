@@ -1,0 +1,7 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "wlanggraph": "./agent.py:agent"
+  },
+  "env": "./.env"
+}
