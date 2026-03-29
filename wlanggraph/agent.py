@@ -29,7 +29,7 @@ agent = build_agent()
 if __name__ == "__main__":
     from langchain.messages import HumanMessage
 
-    messages = [HumanMessage(content="Create a tests folder in 'D:\\TSET\\python\\Lang\\' and write 10 hello.txt.")]
+    messages = [HumanMessage(content="Create a tests folder in 'D:\\TSET\\python\\Lang\\' and write 2 hello.txt.")]
 
     # 等待完整结果返回后 循环打印消息
     # result = agent.invoke({"messages": messages})

@@ -53,7 +53,7 @@ def get_model_with_tools():
             f"OPENAI_API_KEY is not set. Add it to {ENV_FILE} or export it in your shell."
         )
 
-    model_name = os.getenv("OPENAI_MODEL", "gpt-5")
+    model_name = os.getenv("OPENAI_MODEL", "gpt-5.4")
     model = init_chat_model(
         model_name,
         temperature=0.4,
