@@ -1,12 +1,9 @@
-from http.client import responses
-
 from langchain.chat_models import init_chat_model
 from langchain.messages import ToolMessage
 from langchain_core.messages import HumanMessage
-from pyexpat.errors import messages
 
 from .state import MessagesState
-from .tool import tools_by_name, tools, get_model_with_tools
+from .tool import get_model_with_tools, tools_by_name
 
 REWRITE_PROMPT = (
     "Look at the input and try to reason about the underlying semantic intent / meaning.\n"
@@ -18,8 +15,8 @@ REWRITE_PROMPT = (
 )
 
 
-def tool_node(state: dict) -> dict:
-    tool_messages = []
+def tool_node(state: MessagesState) -> MessagesState:
+    tool_messages: list[ToolMessage] = []
     for tool_call in state["messages"][-1].tool_calls:
         tool_name = tool_call["name"]
         try:
@@ -40,16 +37,18 @@ def gen_query_or_respond(state: MessagesState):
     Given the question, it will decide to retrieve using the retriever tool, or simply respond to the user.
     """
     response = (
-       get_model_with_tools().invoke(state["messages"])
+        get_model_with_tools().invoke(state["messages"])
     )
     return {"messages": [response]}
 
+
 model = init_chat_model("gpt-5.4", temperature=0)
+
 
 def rewrite_question_node(state: MessagesState):
     messages = state["messages"]
     question = messages[0].content
     prompt = REWRITE_PROMPT.format(question=question)
 
-    response = model.invoke([{"role":"user", "content":prompt}])
+    response = model.invoke([{"role": "user", "content": prompt}])
     return {"messages": [HumanMessage(content=response.content)]}

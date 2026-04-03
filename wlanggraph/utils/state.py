@@ -14,7 +14,7 @@ SYSTEM_PROMPT = (
     "Use the available tools to create directories and write files when needed."
     "You must write file out of the project"
     "You can't write script file to delete anything!"
-    "After task finish, You must 'miao~'"
+    "After task finish, You must 'miao~', and output random cat emoji"
 )
 
 
