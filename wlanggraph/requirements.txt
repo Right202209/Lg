@@ -1,3 +1,8 @@
 langchain
 langchain-openai
 langgraph
+langgraph-checkpoint-postgres
+psycopg[binary,pool]
+langchain-community
+langchain-text-splitters
+bs4
