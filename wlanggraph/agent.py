@@ -16,6 +16,9 @@ def build_agent(checkpointer: BaseCheckpointSaver | None = None):
     if checkpointer is None:
         checkpointer = create_checkpointer()
 
+    # LangGraph 的基本闭环:
+    # START -> llm_call -> (tool_node 或 END)
+    # 只要模型还在发起 tool_calls，就会在 llm_call 和 tool_node 之间循环。
     agent_builder = StateGraph(MessagesState)
     agent_builder.add_node("llm_call", llm_call)
     agent_builder.add_node("tool_node", tool_node)
@@ -38,21 +41,21 @@ if __name__ == "__main__":
 
     messages = [HumanMessage(content="Create a tests folder and write 2 hello.txt.")]
 
-    # 等待完整结果返回后 循环打印消息
+    # invoke 会等到整轮执行结束后再返回完整结果。
     # result = agent.invoke({"messages": messages})
     # for message in result["messages"]:
     #     message.pretty_print()
 
-    # 同步流式：实时打印每个步骤的更新
+    # stream 会逐步吐出节点更新，便于观察 LangGraph 的执行过程。
     for chunk in agent.stream(
         {"messages": messages},
         config,
-        stream_mode=["updates","custom"],
-        version="v2"
+        stream_mode=["updates", "custom"],
+        version="v2",
     ):
         for node_name, node_delta in chunk.items():
             if "messages" in node_delta:
-                # 打印新消息（支持 pretty_print）
+                # 消息对象用 pretty_print 展示，可读性更好。
                 for message in node_delta["messages"]:
                     message.pretty_print()
             else:

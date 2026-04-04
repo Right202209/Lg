@@ -94,7 +94,8 @@ def _stream_turn(agent: Any, initial_input: Any, config: dict[str, Any]) -> None
             data = chunk["data"]
             if "__interrupt__" in data:
                 interrupt_value = data["__interrupt__"][0].value
-                # 用同一个 thread_id 重新调用，resume 值会回到工具里的 interrupt()。
+                # 根据 LangGraph 的 interrupt 机制，恢复时必须复用同一个 thread_id。
+                # Command(resume=...) 的值会回到节点/工具中的 interrupt() 调用处。
                 current_input = Command(resume=_prompt_resume_value(interrupt_value))
                 interrupted = True
                 break
