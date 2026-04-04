@@ -1,5 +1,4 @@
 cc
-tests
 .idea
 .ai
 .venv
@@ -7,6 +6,3 @@ tests
 CLAUDE.md
 PRD.md
 __pycache__
-
-test_config.py
-test_planner.py
