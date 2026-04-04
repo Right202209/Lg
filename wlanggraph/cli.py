@@ -1,38 +1,85 @@
-"""Interactive CLI for the LangGraph agent."""
+"""CLI entrypoint for the LangGraph coding workflow."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import uuid
-from typing import Any
-from typing import Sequence
+from typing import Any, Sequence
 
-from langchain.messages import HumanMessage
 from langgraph.types import Command
 
 try:
-    from .commands.commands import handle_cli_command, read_cli_input
+    from .agent import build_agent
+    from .config import build_run_config
+    from .observability import write_trace_file
     from .persistence import create_checkpointer
+    from .state import build_initial_state
 except ImportError:
-    from commands.commands import handle_cli_command, read_cli_input
-    from persistence import create_checkpointer
+    from wlanggraph.agent import build_agent
+    from wlanggraph.config import build_run_config
+    from wlanggraph.observability import write_trace_file
+    from wlanggraph.persistence import create_checkpointer
+    from wlanggraph.state import build_initial_state
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Interactive CLI for the LangGraph agent.")
+    parser = argparse.ArgumentParser(description="Run the LangGraph coding workflow.")
+    parser.add_argument("task", nargs="?", help="Task goal for the workflow.")
+    parser.add_argument(
+        "--workspace-root",
+        default=".",
+        help="Workspace root used as the sandbox boundary.",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("analyze", "plan", "edit"),
+        default="edit",
+        help="Workflow mode.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Generate plans and proposed edits without writing files or running shell commands.",
+    )
+    parser.add_argument(
+        "--allow-writes",
+        action="store_true",
+        help="Allow non-dry-run file writes after policy approval.",
+    )
+    parser.add_argument(
+        "--allow-shell",
+        action="store_true",
+        help="Allow non-dry-run verification commands after policy approval.",
+    )
+    parser.add_argument(
+        "--verify-command",
+        action="append",
+        default=[],
+        help="Override verification commands. Repeat to add multiple commands.",
+    )
+    parser.add_argument(
+        "--trace-path",
+        help="Optional JSON trace output path.",
+    )
     parser.add_argument(
         "--thread-id",
-        help="Reuse an existing thread ID to resume a persisted conversation.",
+        help="Reuse an existing thread ID to resume a persisted workflow.",
     )
     parser.add_argument(
         "--checkpointer",
         choices=("memory", "postgres"),
-        help="Checkpoint backend. Defaults to WLANGGRAPH_CHECKPOINTER or postgres when WLANGGRAPH_POSTGRES_DSN is set.",
+        help="Checkpoint backend. Defaults to env-based resolution.",
     )
     parser.add_argument(
         "--checkpoint-dsn",
         help="PostgreSQL DSN when using the postgres checkpointer.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the final workflow state as JSON.",
     )
     return parser.parse_args(argv)
 
@@ -44,105 +91,108 @@ def _format_interrupt_payload(payload: Any) -> str:
 
 
 def _prompt_resume_value(interrupt_value: Any) -> Any:
-    print("Graph interrupted. Review the payload below:")
+    print("Workflow interrupted. Review the payload below:")
     print(_format_interrupt_payload(interrupt_value))
-
-    if isinstance(interrupt_value, dict) and interrupt_value.get("kind") == "tool_approval":
-        print("Approve with 'y', cancel with 'n', or paste a JSON object to edit arguments.")
-        while True:
-            raw_value = read_cli_input("(y/n/json)> ")
-            if raw_value is None:
-                return {"action": "cancel"}
-
-            lowered = raw_value.lower()
-            if lowered in {"y", "yes"}:
-                return {"action": "approve"}
-            if lowered in {"n", "no"}:
-                return {"action": "cancel"}
-
-            try:
-                resume_value = json.loads(raw_value)
-            except json.JSONDecodeError:
-                print("Invalid input. Enter 'y', 'n', or a JSON object.")
-                continue
-
-            if not isinstance(resume_value, dict):
-                print("JSON resume payload must be an object.")
-                continue
-
-            resume_value.setdefault("action", "approve")
-            return resume_value
-
-    raw_value = read_cli_input("(resume)> ")
-    return "" if raw_value is None else raw_value
-
-
-def _stream_turn(agent: Any, initial_input: Any, config: dict[str, Any]) -> None:
-    current_input = initial_input
+    print("Approve with 'y', cancel with 'n', or paste a JSON object to override fields.")
 
     while True:
-        interrupted = False
-        for chunk in agent.stream(
-            current_input,
-            config=config,
-            stream_mode=["updates"],
-            version="v2",
-        ):
-            if chunk["type"] != "updates":
-                continue
+        try:
+            raw_value = input("(y/n/json)> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return {"action": "cancel"}
 
-            data = chunk["data"]
-            if "__interrupt__" in data:
-                interrupt_value = data["__interrupt__"][0].value
-                # 根据 LangGraph 的 interrupt 机制，恢复时必须复用同一个 thread_id。
-                # Command(resume=...) 的值会回到节点/工具中的 interrupt() 调用处。
-                current_input = Command(resume=_prompt_resume_value(interrupt_value))
-                interrupted = True
-                break
+        lowered = raw_value.lower()
+        if lowered in {"y", "yes"}:
+            return {"action": "approve"}
+        if lowered in {"n", "no"}:
+            return {"action": "cancel"}
 
-            for node_delta in data.values():
-                if "messages" in node_delta:
-                    for message in node_delta["messages"]:
-                        message.pretty_print()
+        try:
+            resume_value = json.loads(raw_value)
+        except json.JSONDecodeError:
+            print("Invalid input. Enter 'y', 'n', or a JSON object.")
+            continue
 
-        if not interrupted:
-            return
+        if not isinstance(resume_value, dict):
+            print("JSON resume payload must be an object.")
+            continue
+        resume_value.setdefault("action", "approve")
+        return resume_value
+
+
+def _invoke_with_interrupts(agent: Any, initial_input: Any, config: dict[str, Any]) -> dict[str, Any]:
+    current_input = initial_input
+    while True:
+        result = agent.invoke(current_input, config=config)
+        if "__interrupt__" not in result:
+            return result
+        interrupt_value = result["__interrupt__"][0].value
+        current_input = Command(resume=_prompt_resume_value(interrupt_value))
+
+
+def _print_human_result(result: dict[str, Any]) -> None:
+    print()
+    print("Summary")
+    print(result.get("final_summary", "(no summary)"))
+
+    plan = result.get("plan")
+    if plan:
+        print()
+        print("Plan")
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+
+    if result.get("trace_events"):
+        print()
+        print(f"Trace events: {len(result['trace_events'])}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
+    task = args.task
+    if not task:
+        try:
+            task = input("task> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+
+    run_config = build_run_config(
+        task,
+        workspace_root=args.workspace_root,
+        mode=args.mode,
+        dry_run=args.dry_run,
+        allow_writes=args.allow_writes,
+        allow_shell=args.allow_shell,
+        trace_path=args.trace_path,
+        verify_commands=args.verify_command,
+    )
     checkpointer = create_checkpointer(
         kind=args.checkpointer,
         dsn=args.checkpoint_dsn,
     )
-
-    try:
-        from .agent import build_agent
-    except ImportError:
-        from agent import build_agent
-
     agent = build_agent(checkpointer=checkpointer)
     thread_id = args.thread_id or str(uuid.uuid4())
     config = {"configurable": {"thread_id": thread_id}}
+    initial_state = build_initial_state(run_config, thread_id=thread_id)
+    result = _invoke_with_interrupts(agent, initial_state, config)
 
-    print(f"LangGraph Agent CLI (thread_id={thread_id})")
-    print("Commands: /exit to quit, /clear to start a new thread")
-    print()
+    if run_config.trace_path:
+        write_trace_file(
+            run_config.trace_path,
+            {
+                "thread_id": thread_id,
+                "result": result,
+                "trace_events": result.get("trace_events", []),
+            },
+        )
 
-    while True:
-        user_input = read_cli_input()
-        if user_input is None:
-            break
-        action, config = handle_cli_command(user_input, config)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+        return
 
-        if action == "exit":
-            break
-        if action == "continue":
-            continue
-
-        messages = [HumanMessage(content=user_input)]
-
-        _stream_turn(agent, {"messages": messages}, config=config)
+    print(f"LangGraph Coding Workflow (thread_id={thread_id})")
+    _print_human_result(result)
 
 
 if __name__ == "__main__":

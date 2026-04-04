@@ -1,62 +1,144 @@
+from __future__ import annotations
+
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
-from langchain_core.runnables import RunnableConfig
 
 try:
+    from .nodes import (
+        approval_gate_node,
+        bootstrap_node,
+        context_scan_node,
+        context_select_node,
+        diagnose_node,
+        editor_node,
+        finish_node,
+        plan_review_node,
+        planner_node,
+        policy_check_node,
+        route_after_approval_gate,
+        route_after_context_select,
+        route_after_editor,
+        route_after_plan_review,
+        route_after_policy_check,
+        route_after_router,
+        route_after_verifier,
+        router_node,
+        verifier_node,
+    )
     from .persistence import create_checkpointer
-    from .utils.nodes import tool_node
-    from .utils.state import MessagesState, llm_call, should_continue
+    from .state import GraphState
 except ImportError:
-    from persistence import create_checkpointer
-    from utils.nodes import tool_node
-    from utils.state import MessagesState, llm_call, should_continue
+    from wlanggraph.nodes import (
+        approval_gate_node,
+        bootstrap_node,
+        context_scan_node,
+        context_select_node,
+        diagnose_node,
+        editor_node,
+        finish_node,
+        plan_review_node,
+        planner_node,
+        policy_check_node,
+        route_after_approval_gate,
+        route_after_context_select,
+        route_after_editor,
+        route_after_plan_review,
+        route_after_policy_check,
+        route_after_router,
+        route_after_verifier,
+        router_node,
+        verifier_node,
+    )
+    from wlanggraph.persistence import create_checkpointer
+    from wlanggraph.state import GraphState
 
 
 def build_agent(checkpointer: BaseCheckpointSaver | None = None):
     if checkpointer is None:
         checkpointer = create_checkpointer()
 
-    # LangGraph 的基本闭环:
-    # START -> llm_call -> (tool_node 或 END)
-    # 只要模型还在发起 tool_calls，就会在 llm_call 和 tool_node 之间循环。
-    agent_builder = StateGraph(MessagesState)
-    agent_builder.add_node("llm_call", llm_call)
-    agent_builder.add_node("tool_node", tool_node)
-    agent_builder.add_edge(START, "llm_call")
+    agent_builder = StateGraph(GraphState)
+    agent_builder.add_node("bootstrap", bootstrap_node)
+    agent_builder.add_node("context_scan", context_scan_node)
+    agent_builder.add_node("context_select", context_select_node)
+    agent_builder.add_node("planner", planner_node)
+    agent_builder.add_node("plan_review", plan_review_node)
+    agent_builder.add_node("policy_check", policy_check_node)
+    agent_builder.add_node("approval_gate", approval_gate_node)
+    agent_builder.add_node("editor", editor_node)
+    agent_builder.add_node("verifier", verifier_node)
+    agent_builder.add_node("diagnose", diagnose_node)
+    agent_builder.add_node("router", router_node)
+    agent_builder.add_node("finish", finish_node)
+
+    agent_builder.add_edge(START, "bootstrap")
+    agent_builder.add_edge("bootstrap", "context_scan")
+    agent_builder.add_edge("context_scan", "context_select")
     agent_builder.add_conditional_edges(
-        "llm_call",
-        should_continue,
-        ["tool_node", END],
+        "context_select",
+        route_after_context_select,
+        {
+            "context_scan": "context_scan",
+            "planner": "planner",
+        },
     )
-    agent_builder.add_edge("tool_node", "llm_call")
+    agent_builder.add_edge("planner", "plan_review")
+    agent_builder.add_conditional_edges(
+        "plan_review",
+        route_after_plan_review,
+        {
+            "context_scan": "context_scan",
+            "planner": "planner",
+            "policy_check": "policy_check",
+            "finish": "finish",
+        },
+    )
+    agent_builder.add_conditional_edges(
+        "policy_check",
+        route_after_policy_check,
+        {
+            "approval_gate": "approval_gate",
+            "editor": "editor",
+            "finish": "finish",
+        },
+    )
+    agent_builder.add_conditional_edges(
+        "approval_gate",
+        route_after_approval_gate,
+        {
+            "policy_check": "policy_check",
+            "finish": "finish",
+        },
+    )
+    agent_builder.add_conditional_edges(
+        "editor",
+        route_after_editor,
+        {
+            "verifier": "verifier",
+            "diagnose": "diagnose",
+        },
+    )
+    agent_builder.add_conditional_edges(
+        "verifier",
+        route_after_verifier,
+        {
+            "finish": "finish",
+            "diagnose": "diagnose",
+        },
+    )
+    agent_builder.add_edge("diagnose", "router")
+    agent_builder.add_conditional_edges(
+        "router",
+        route_after_router,
+        {
+            "editor": "editor",
+            "planner": "planner",
+            "context_scan": "context_scan",
+            "finish": "finish",
+        },
+    )
+    agent_builder.add_edge("finish", END)
     return agent_builder.compile(checkpointer=checkpointer)
 
 
 agent = build_agent()
-
-config: RunnableConfig = {"configurable": {"thread_id": "1"}}
-
-if __name__ == "__main__":
-    from langchain.messages import HumanMessage
-
-    messages = [HumanMessage(content="Create a tests folder and write 2 hello.txt.")]
-
-    # invoke 会等到整轮执行结束后再返回完整结果。
-    # result = agent.invoke({"messages": messages})
-    # for message in result["messages"]:
-    #     message.pretty_print()
-
-    # stream 会逐步吐出节点更新，便于观察 LangGraph 的执行过程。
-    for chunk in agent.stream(
-        {"messages": messages},
-        config,
-        stream_mode=["updates", "custom"],
-        version="v2",
-    ):
-        for node_name, node_delta in chunk.items():
-            if "messages" in node_delta:
-                # 消息对象用 pretty_print 展示，可读性更好。
-                for message in node_delta["messages"]:
-                    message.pretty_print()
-            else:
-                print(f"Node '{node_name}' update: {node_delta}")
