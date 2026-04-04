@@ -60,6 +60,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Override verification commands. Repeat to add multiple commands.",
     )
     parser.add_argument(
+        "--verify-preset",
+        choices=("default", "fast", "none"),
+        default="default",
+        help="Verification preset to use when --verify-command is not provided.",
+    )
+    parser.add_argument(
         "--trace-path",
         help="Optional JSON trace output path.",
     )
@@ -165,6 +171,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         allow_writes=args.allow_writes,
         allow_shell=args.allow_shell,
         trace_path=args.trace_path,
+        verify_preset=args.verify_preset,
         verify_commands=args.verify_command,
     )
     checkpointer = create_checkpointer(

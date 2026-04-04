@@ -3,6 +3,7 @@ from __future__ import annotations
 from ..observability import build_trace_event
 from ..state.schema import GraphState
 from ..tools.filesystem import WorkspaceViolationError, resolve_workspace_path
+from ..tools.verify import build_verification_policy
 
 
 def policy_check_node(state: GraphState) -> GraphState:
@@ -23,6 +24,12 @@ def policy_check_node(state: GraphState) -> GraphState:
     plan = state.get("plan", {})
     paths_to_validate = list(plan.get("target_files", []))
     paths_to_validate.extend(str(operation["path"]) for operation in plan.get("patches", []))
+    verification_steps = list(plan.get("verification", []))
+    verification_policy = plan.get("verification_policy") or build_verification_policy(
+        verification_steps,
+        preset=plan.get("verification_preset", state.get("verify_preset", "default")),
+        profile=plan.get("verification_profile", state.get("verification_profile", "preset")),
+    )
 
     try:
         for path in paths_to_validate:
@@ -50,6 +57,37 @@ def policy_check_node(state: GraphState) -> GraphState:
             ],
         }
 
+    if verification_policy["has_unsafe_commands"]:
+        return {
+            "pending_approval": None,
+            "status": "policy_denied",
+            "last_diagnosis": {
+                "kind": "verification_command_not_allowed",
+                "reason": "Verification plan contains unsupported shell control operators.",
+            },
+            "last_error": {
+                "kind": "verification_command_not_allowed",
+                "reason": "Verification plan contains unsupported shell control operators.",
+                "details": {
+                    "issues": list(verification_policy.get("issues", [])),
+                    "commands": [
+                        entry["normalized_command"]
+                        for entry in verification_policy.get("commands", [])
+                        if not entry["is_safe"]
+                    ],
+                },
+            },
+            "messages": ["Policy denied the verification plan because one or more commands are unsafe."],
+            "trace_events": [
+                build_trace_event(
+                    "policy_check",
+                    "Rejected unsafe verification command.",
+                    status="policy_denied",
+                    details={"verification_policy": verification_policy},
+                )
+            ],
+        }
+
     requested_flags: dict[str, bool] = {}
     if (
         plan.get("patches")
@@ -58,7 +96,6 @@ def policy_check_node(state: GraphState) -> GraphState:
     ):
         requested_flags["allow_writes"] = True
 
-    verification_steps = plan.get("verification", [])
     if (
         verification_steps
         and not state.get("dry_run", True)
@@ -74,6 +111,7 @@ def policy_check_node(state: GraphState) -> GraphState:
                 "requested_flags": requested_flags,
                 "task_goal": state["task_goal"],
                 "requested_commands": list(verification_steps),
+                "verification_policy": verification_policy,
             },
             "status": "awaiting_approval",
             "messages": [f"Policy check requested approval for {requested_flags}."],
@@ -96,6 +134,7 @@ def policy_check_node(state: GraphState) -> GraphState:
                 "policy_check",
                 "Policy check passed.",
                 status="policy_ready",
+                details={"verification_policy": verification_policy},
             )
         ],
     }

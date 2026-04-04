@@ -8,6 +8,7 @@ def plan_review_node(state: GraphState) -> GraphState:
     plan = state.get("plan", {})
     target_files = plan.get("target_files", [])
     is_executable = bool(plan.get("is_executable", False))
+    missing_context_roles = list(plan.get("missing_context_roles", []))
     max_context_rounds = state.get("limits", {}).get("context_rounds", 2)
     max_plan_rounds = state.get("limits", {}).get("plan_rounds", 2)
     failure_reason: str | None = None
@@ -16,6 +17,15 @@ def plan_review_node(state: GraphState) -> GraphState:
         plan_status = "analyze_only"
     elif state["mode"] == "plan":
         plan_status = "plan_only"
+    elif missing_context_roles and state.get("context_round", 0) < max_context_rounds:
+        plan_status = "needs_context"
+    elif missing_context_roles:
+        plan_status = "failed"
+        failure_reason = (
+            "Planner could not find required file roles in context: "
+            + ", ".join(missing_context_roles)
+            + "."
+        )
     elif is_executable:
         plan_status = "ready"
     elif target_files and state.get("dry_run", True):
@@ -50,6 +60,7 @@ def plan_review_node(state: GraphState) -> GraphState:
                     "plan_status": plan_status,
                     "is_executable": is_executable,
                     "target_files": list(target_files),
+                    "missing_context_roles": missing_context_roles,
                     "failure_reason": failure_reason,
                 },
             )

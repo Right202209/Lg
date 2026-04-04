@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
+from ..planning import analyze_task_goal, classify_file_role
 from ..tools.filesystem import read_text_file
 
 IGNORED_DIRS = {
@@ -53,9 +54,23 @@ def _extract_keywords(task_goal: str) -> list[str]:
     return [word for word in words if len(word) >= 3]
 
 
-def _score_file(task_keywords: list[str], relative_path: str, snippet: str) -> int:
+def _score_file(
+    task_keywords: list[str],
+    relative_path: str,
+    snippet: str,
+    *,
+    desired_roles: list[str],
+) -> int:
     haystack = f"{relative_path}\n{snippet}".lower()
-    return sum(1 for keyword in task_keywords if keyword in haystack)
+    score = sum(1 for keyword in task_keywords if keyword in haystack)
+    role = classify_file_role(relative_path)
+    if role in desired_roles:
+        score += 3 + max(0, len(desired_roles) - desired_roles.index(role) - 1)
+    if role == "docs" and relative_path.lower().endswith("readme.md"):
+        score += 2
+    if role == "config" and Path(relative_path).name.lower() in CONFIG_FILES:
+        score += 2
+    return score
 
 
 def build_repo_context(
@@ -72,13 +87,19 @@ def build_repo_context(
     test_dirs = [name for name in top_level_dirs if "test" in name.lower()]
     all_files = _iter_files(root)
     keywords = _extract_keywords(task_goal)
+    task_analysis = analyze_task_goal(task_goal)
     selected_limit = max_selected_files or (4 if round_index <= 1 else 8)
 
     scored_files: list[tuple[int, str, str]] = []
     for file_path in all_files:
         relative_path = file_path.relative_to(root).as_posix()
         snippet = read_text_file(workspace_root, relative_path, max_bytes=1200)
-        score = _score_file(keywords, relative_path, snippet)
+        score = _score_file(
+            keywords,
+            relative_path,
+            snippet,
+            desired_roles=list(task_analysis["desired_roles"]),
+        )
         scored_files.append((score, relative_path, snippet))
 
     scored_files.sort(key=lambda item: (-item[0], item[1]))
@@ -106,6 +127,7 @@ def build_repo_context(
         f"Top-level files: {', '.join(top_level_files[:12]) or '(none)'}\n"
         f"Config files: {', '.join(config_files) or '(none)'}\n"
         f"Test dirs: {', '.join(test_dirs) or '(none)'}\n"
+        f"Primary intent: {task_analysis['primary_intent']}\n"
         f"Candidate files: {', '.join(selected_files) or '(none)'}"
     )
 
@@ -117,9 +139,13 @@ def build_repo_context(
             "config_files": config_files,
             "test_dirs": test_dirs,
             "candidate_files": selected_files,
+            "candidate_file_roles": {
+                relative_path: classify_file_role(relative_path)
+                for relative_path in selected_files
+            },
+            "task_analysis": task_analysis,
         },
         "selected_files": selected_files,
         "selected_file_snippets": selected_file_snippets,
         "context_status": context_status,
     }
-

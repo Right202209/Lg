@@ -9,7 +9,7 @@ from typing import TypedDict
 
 from typing_extensions import Annotated
 
-from ..config import RunConfig, RunMode
+from ..config import RunConfig, RunMode, VerifyPreset
 
 
 class GraphState(TypedDict, total=False):
@@ -23,6 +23,8 @@ class GraphState(TypedDict, total=False):
     allow_writes: bool
     allow_shell: bool
     trace_path: str | None
+    verify_preset: VerifyPreset
+    verification_profile: str
     requested_verification: list[str]
     limits: dict[str, int]
     repo_summary: str
@@ -75,6 +77,8 @@ def build_initial_state(
         allow_writes=run_config.allow_writes,
         allow_shell=run_config.allow_shell,
         trace_path=run_config.trace_path,
+        verify_preset=run_config.verify_preset,
+        verification_profile=run_config.verification_profile,
         requested_verification=list(run_config.verify_commands),
         limits={
             "context_rounds": run_config.max_context_rounds,

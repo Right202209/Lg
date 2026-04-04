@@ -2,33 +2,61 @@ from __future__ import annotations
 
 from ..observability import build_trace_event
 from ..planning import (
+    analyze_task_goal,
+    build_target_file_reasons,
+    find_missing_context_roles,
     infer_patch_operations,
     infer_task_file_candidates,
+    rank_target_files,
     summarize_context_guided_changes,
     summarize_patch_operations,
 )
 from ..state.schema import GraphState, stable_hash
-from ..tools.verify import DEFAULT_VERIFY_COMMANDS
+from ..tools.verify import build_verification_policy, resolve_verification_commands
 
 
 def planner_node(state: GraphState) -> GraphState:
     next_round = state.get("plan_round", 0) + 1
     patches = infer_patch_operations(state["task_goal"])
     explicit_file_candidates = infer_task_file_candidates(state["task_goal"])
-    target_files = list(
+    candidate_files = list(
         dict.fromkeys(
             [str(operation["path"]) for operation in patches]
             + explicit_file_candidates
-            + state.get("selected_files", [])[:5]
+            + state.get("selected_files", [])
         )
-    )[:5]
-    verification_commands = state.get("requested_verification") or DEFAULT_VERIFY_COMMANDS
+    )
+    task_analysis = analyze_task_goal(state["task_goal"])
+    ranked_target_files = rank_target_files(state["task_goal"], candidate_files)
+    target_files = ranked_target_files[:5]
+    missing_context_roles = find_missing_context_roles(state["task_goal"], target_files)
+    target_file_reasons = build_target_file_reasons(state["task_goal"], target_files)
+    verification_profile = state.get("verification_profile", "preset")
+    requested_verification_preset = state.get("verify_preset", "default")
+    effective_verification_preset = requested_verification_preset
+    if verification_profile == "preset" and requested_verification_preset == "default":
+        effective_verification_preset = str(task_analysis["verification_preset_hint"])
+        verification_commands = list(
+            resolve_verification_commands(
+                None,
+                preset=effective_verification_preset,
+            )
+        )
+    else:
+        verification_commands = list(state.get("requested_verification", []))
+    verification_policy = build_verification_policy(
+        verification_commands,
+        preset=effective_verification_preset,
+        profile=verification_profile,
+    )
     risk_level = "low" if state.get("dry_run", True) else "medium"
     if len(target_files) > 3 or len(patches) > 1:
         risk_level = "medium"
     if not state.get("dry_run", True) and verification_commands:
         risk_level = "medium"
     if not target_files:
+        risk_level = "high"
+    if verification_policy["has_unsafe_commands"]:
         risk_level = "high"
 
     is_executable = bool(patches)
@@ -56,9 +84,14 @@ def planner_node(state: GraphState) -> GraphState:
             missing_information.append(
                 "Need a concrete patch strategy or model-authored edit plan before non-dry-run edits can be applied."
             )
+    for role in missing_context_roles:
+        missing_information.append(
+            f"Need at least one relevant {role} file in context before the plan is ready."
+        )
 
     plan = {
         "goal": state["task_goal"],
+        "task_analysis": task_analysis,
         "assumptions": [
             "Operate only inside workspace_root.",
             "Prefer minimal, patch-first changes.",
@@ -73,10 +106,13 @@ def planner_node(state: GraphState) -> GraphState:
         "target_files": target_files,
         "planned_changes": planned_changes,
         "patches": patches,
-        "verification": list(verification_commands),
-        "verification_profile": "custom"
-        if state.get("requested_verification")
-        else "default",
+        "target_file_reasons": target_file_reasons,
+        "missing_context_roles": missing_context_roles,
+        "verification": verification_commands,
+        "verification_profile": verification_profile,
+        "verification_preset": effective_verification_preset,
+        "requested_verification_preset": requested_verification_preset,
+        "verification_policy": verification_policy,
         "risk_level": risk_level,
         "plan_source": plan_source,
         "execution_readiness": execution_readiness,
@@ -109,7 +145,11 @@ def planner_node(state: GraphState) -> GraphState:
                     "round": next_round,
                     "target_files": target_files,
                     "patch_count": len(patches),
-                    "verification": list(verification_commands),
+                    "verification": verification_commands,
+                    "verification_profile": verification_profile,
+                    "verification_preset": effective_verification_preset,
+                    "primary_intent": task_analysis["primary_intent"],
+                    "missing_context_roles": missing_context_roles,
                     "plan_source": plan_source,
                     "execution_readiness": execution_readiness,
                 },
