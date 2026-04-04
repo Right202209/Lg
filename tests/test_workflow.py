@@ -94,6 +94,25 @@ class WorkflowTests(unittest.TestCase):
             (self.workspace / "wlanggraph" / "app.py").read_text(encoding="utf-8"),
         )
 
+    def test_edit_mode_supports_change_syntax_after_approval(self) -> None:
+        verify_command = f'"{sys.executable}" -c "print(\'ok\')"'
+        graph, config, initial = self._invoke(
+            task_goal='change "return a + b" to "return a - b" in wlanggraph/app.py',
+            mode="edit",
+            dry_run=False,
+            verify_commands=[verify_command],
+        )
+
+        self.assertIn("__interrupt__", initial)
+        resumed = graph.invoke(Command(resume={"action": "approve"}), config=config)
+
+        self.assertEqual(resumed["status"], "completed")
+        self.assertTrue(resumed["applied_edits"])
+        self.assertIn(
+            "return a - b",
+            (self.workspace / "wlanggraph" / "app.py").read_text(encoding="utf-8"),
+        )
+
     def test_edit_mode_patch_context_mismatch_eventually_fails(self) -> None:
         verify_command = f'"{sys.executable}" -c "print(\'ok\')"'
         graph, config, initial = self._invoke(

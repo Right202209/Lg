@@ -27,6 +27,44 @@ class PlannerNodeTests(unittest.TestCase):
         self.assertEqual(plan["missing_information"], [])
         self.assertEqual(plan["target_files"], ["wlanggraph/app.py"])
 
+    def test_planner_marks_change_tasks_executable(self) -> None:
+        result = planner_node(
+            {
+                "task_goal": 'change "return a + b" to "return a - b" in wlanggraph/app.py',
+                "mode": "edit",
+                "dry_run": False,
+                "allow_writes": False,
+                "allow_shell": False,
+                "requested_verification": [],
+                "selected_files": ["wlanggraph/app.py"],
+            }
+        )
+
+        plan = result["plan"]
+        self.assertTrue(plan["is_executable"])
+        self.assertEqual(plan["patches"][0]["op"], "replace_text")
+        self.assertEqual(plan["patches"][0]["old"], "return a + b")
+        self.assertEqual(plan["patches"][0]["new"], "return a - b")
+
+    def test_planner_marks_remove_tasks_executable(self) -> None:
+        result = planner_node(
+            {
+                "task_goal": 'remove "# debug\\n" from wlanggraph/app.py',
+                "mode": "edit",
+                "dry_run": False,
+                "allow_writes": False,
+                "allow_shell": False,
+                "requested_verification": [],
+                "selected_files": ["wlanggraph/app.py"],
+            }
+        )
+
+        plan = result["plan"]
+        self.assertTrue(plan["is_executable"])
+        self.assertEqual(plan["patches"][0]["op"], "replace_text")
+        self.assertEqual(plan["patches"][0]["new"], "")
+        self.assertIn("Remove text", plan["planned_changes"][0])
+
     def test_planner_uses_context_guided_plan_for_fuzzy_tasks(self) -> None:
         result = planner_node(
             {
@@ -46,6 +84,50 @@ class PlannerNodeTests(unittest.TestCase):
         self.assertEqual(plan["execution_readiness"], "proposal_only")
         self.assertTrue(plan["missing_information"])
         self.assertIn("tests/test_app.py", plan["target_files"])
+
+    def test_planner_prioritizes_docs_files_for_docs_tasks(self) -> None:
+        result = planner_node(
+            {
+                "task_goal": "update README documentation",
+                "mode": "edit",
+                "dry_run": True,
+                "allow_writes": False,
+                "allow_shell": False,
+                "requested_verification": ["pytest", "ruff check .", "mypy wlanggraph"],
+                "verify_preset": "default",
+                "verification_profile": "preset",
+                "selected_files": ["wlanggraph/app.py", "README.md"],
+            }
+        )
+
+        plan = result["plan"]
+        self.assertEqual(plan["task_analysis"]["primary_intent"], "docs")
+        self.assertEqual(plan["target_files"][0], "README.md")
+        self.assertEqual(plan["target_file_reasons"]["README.md"], "Matches the task's preferred file role: docs.")
+        self.assertEqual(plan["missing_context_roles"], [])
+        self.assertEqual(plan["verification_preset"], "none")
+        self.assertEqual(plan["verification"], [])
+
+    def test_planner_uses_fast_verification_for_config_tasks(self) -> None:
+        result = planner_node(
+            {
+                "task_goal": "update configuration for mypy strict mode",
+                "mode": "edit",
+                "dry_run": True,
+                "allow_writes": False,
+                "allow_shell": False,
+                "requested_verification": ["pytest", "ruff check .", "mypy wlanggraph"],
+                "verify_preset": "default",
+                "verification_profile": "preset",
+                "selected_files": ["wlanggraph/app.py", "pyproject.toml"],
+            }
+        )
+
+        plan = result["plan"]
+        self.assertEqual(plan["task_analysis"]["primary_intent"], "config")
+        self.assertEqual(plan["target_files"][0], "pyproject.toml")
+        self.assertEqual(plan["verification_preset"], "fast")
+        self.assertEqual(plan["verification"], ["ruff check .", "mypy wlanggraph"])
 
 
 class PlanReviewNodeTests(unittest.TestCase):
@@ -102,3 +184,22 @@ class PlanReviewNodeTests(unittest.TestCase):
 
         self.assertEqual(result["plan_status"], "failed")
         self.assertEqual(result["last_error"]["kind"], "plan_not_executable")
+
+    def test_plan_review_requests_more_context_when_required_role_is_missing(self) -> None:
+        result = plan_review_node(
+            {
+                "mode": "edit",
+                "dry_run": True,
+                "context_round": 1,
+                "plan_round": 1,
+                "limits": {"context_rounds": 2, "plan_rounds": 2},
+                "plan": {
+                    "target_files": ["wlanggraph/app.py"],
+                    "is_executable": False,
+                    "missing_context_roles": ["docs"],
+                },
+            }
+        )
+
+        self.assertEqual(result["plan_status"], "needs_context")
+        self.assertEqual(route_after_plan_review(result), "context_scan")
