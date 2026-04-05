@@ -8,12 +8,25 @@ def plan_review_node(state: GraphState) -> GraphState:
     plan = state.get("plan", {})
     target_files = plan.get("target_files", [])
     is_executable = bool(plan.get("is_executable", False))
+    task_actionable = bool(plan.get("task_actionable", True))
+    task_mode_mismatch = bool(plan.get("task_mode_mismatch", False))
     missing_context_roles = list(plan.get("missing_context_roles", []))
     max_context_rounds = state.get("limits", {}).get("context_rounds", 2)
     max_plan_rounds = state.get("limits", {}).get("plan_rounds", 2)
     failure_reason: str | None = None
 
-    if state["mode"] == "analyze":
+    if not task_actionable:
+        plan_status = "failed"
+        failure_reason = str(
+            plan.get("actionability_reason")
+            or "Need a concrete repository task before the workflow can continue."
+        )
+    elif task_mode_mismatch:
+        plan_status = "failed"
+        failure_reason = str(
+            plan.get("missing_information", ["Task mode mismatch."])[0]
+        )
+    elif state["mode"] == "analyze":
         plan_status = "analyze_only"
     elif state["mode"] == "plan":
         plan_status = "plan_only"
@@ -59,6 +72,8 @@ def plan_review_node(state: GraphState) -> GraphState:
                 details={
                     "plan_status": plan_status,
                     "is_executable": is_executable,
+                    "task_actionable": task_actionable,
+                    "task_mode_mismatch": task_mode_mismatch,
                     "target_files": list(target_files),
                     "missing_context_roles": missing_context_roles,
                     "failure_reason": failure_reason,

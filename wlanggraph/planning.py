@@ -21,52 +21,109 @@ _CONFIG_FILENAMES = {
     "ruff.toml",
     ".env",
 }
+_EDIT_TASK_HINTS = {
+    "add",
+    "change",
+    "clean up",
+    "cleanup",
+    "create",
+    "delete",
+    "fix",
+    "implement",
+    "insert",
+    "introduce",
+    "modify",
+    "patch",
+    "prepend",
+    "refactor",
+    "remove",
+    "rename",
+    "replace",
+    "rewrite",
+    "support",
+    "update",
+    "write",
+}
+_ANALYZE_TASK_HINTS = {
+    "analyse",
+    "analyze",
+    "describe",
+    "explain",
+    "explore",
+    "how does",
+    "inspect",
+    "overview",
+    "read",
+    "review",
+    "show",
+    "structure",
+    "summarise",
+    "summarize",
+    "understand",
+    "walk through",
+    "walkthrough",
+    "what does",
+}
+_CONVERSATIONAL_INPUTS = {
+    "good afternoon",
+    "good evening",
+    "good morning",
+    "hello",
+    "hey",
+    "hi",
+    "how are you",
+    "sup",
+    "thanks",
+    "thank you",
+    "yo",
+}
 
+_OPERATION_REGEX_FLAGS = re.IGNORECASE | re.VERBOSE | re.DOTALL
 _QUOTED_PATH = r"(?:\".*?\"|'.*?'|\S+)"
 _REPLACE_PATTERN = re.compile(
     rf"""^replace\s+(?P<old_quote>["'])(?P<old>.*?)(?P=old_quote)\s+with\s+
     (?P<new_quote>["'])(?P<new>.*?)(?P=new_quote)\s+in\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _CHANGE_PATTERN = re.compile(
     rf"""^change\s+(?P<old_quote>["'])(?P<old>.*?)(?P=old_quote)\s+to\s+
     (?P<new_quote>["'])(?P<new>.*?)(?P=new_quote)\s+in\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _RENAME_PATTERN = re.compile(
     rf"""^rename\s+(?P<old_quote>["'])(?P<old>.*?)(?P=old_quote)\s+to\s+
     (?P<new_quote>["'])(?P<new>.*?)(?P=new_quote)\s+in\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _APPEND_PATTERN = re.compile(
     rf"""^append\s+(?P<text_quote>["'])(?P<text>.*?)(?P=text_quote)\s+to\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _ADD_PATTERN = re.compile(
     rf"""^add\s+(?P<text_quote>["'])(?P<text>.*?)(?P=text_quote)\s+to\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _PREPEND_PATTERN = re.compile(
     rf"""^prepend\s+(?P<text_quote>["'])(?P<text>.*?)(?P=text_quote)\s+to\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _WRITE_PATTERN = re.compile(
     rf"""^(?:write|create)\s+(?P<content_quote>["'])(?P<content>.*?)(?P=content_quote)\s+to\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _INSERT_AFTER_PATTERN = re.compile(
     rf"""^insert\s+(?P<text_quote>["'])(?P<text>.*?)(?P=text_quote)\s+after\s+
     (?P<needle_quote>["'])(?P<needle>.*?)(?P=needle_quote)\s+in\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _INSERT_BEFORE_PATTERN = re.compile(
     rf"""^insert\s+(?P<text_quote>["'])(?P<text>.*?)(?P=text_quote)\s+before\s+
     (?P<needle_quote>["'])(?P<needle>.*?)(?P=needle_quote)\s+in\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 _REMOVE_PATTERN = re.compile(
     rf"""^(?:remove|delete)\s+(?P<text_quote>["'])(?P<text>.*?)(?P=text_quote)\s+from\s+(?P<path>{_QUOTED_PATH})$""",
-    re.IGNORECASE | re.VERBOSE,
+    _OPERATION_REGEX_FLAGS,
 )
 
 
@@ -80,6 +137,84 @@ def _strip_optional_quotes(raw: str) -> str:
 def _extract_keywords(task_goal: str) -> list[str]:
     words = _TOKEN_PATTERN.findall(task_goal.lower())
     return [word for word in words if len(word) >= 3]
+
+
+def _normalize_task_goal(task_goal: str) -> str:
+    lowered = re.sub(r"\s+", " ", task_goal.strip().lower())
+    return lowered.strip(" \t\r\n.!?,")
+
+
+def _contains_hint(task_goal: str, hints: set[str]) -> bool:
+    normalized_goal = _normalize_task_goal(task_goal)
+    for hint in hints:
+        if " " in hint:
+            if hint in normalized_goal:
+                return True
+            continue
+        if re.search(rf"\b{re.escape(hint)}\b", normalized_goal):
+            return True
+    return False
+
+
+def infer_task_actionability(
+    task_goal: str,
+    *,
+    intents: list[str] | None = None,
+    explicit_file_candidates: list[str] | None = None,
+    has_patch_operations: bool | None = None,
+) -> dict[str, str | bool]:
+    normalized_goal = _normalize_task_goal(task_goal)
+    intents = intents or ["general"]
+    explicit_file_candidates = explicit_file_candidates or infer_task_file_candidates(task_goal)
+    has_patch_operations = (
+        bool(infer_patch_operations(task_goal))
+        if has_patch_operations is None
+        else has_patch_operations
+    )
+
+    if normalized_goal in _CONVERSATIONAL_INPUTS:
+        return {
+            "is_actionable": False,
+            "suggested_mode": "clarify",
+            "reason": "Need a concrete repository task instead of a greeting or conversational input.",
+        }
+
+    has_non_general_intent = any(intent != "general" for intent in intents)
+    has_edit_request = (
+        has_patch_operations
+        or has_non_general_intent
+        or _contains_hint(normalized_goal, _EDIT_TASK_HINTS)
+    )
+    has_analyze_request = _contains_hint(normalized_goal, _ANALYZE_TASK_HINTS)
+
+    if has_edit_request:
+        return {
+            "is_actionable": True,
+            "suggested_mode": "edit",
+            "reason": "",
+        }
+    if has_analyze_request:
+        return {
+            "is_actionable": True,
+            "suggested_mode": "analyze",
+            "reason": "Task asks for repository analysis rather than a concrete edit.",
+        }
+
+    if explicit_file_candidates:
+        return {
+            "is_actionable": False,
+            "suggested_mode": "clarify",
+            "reason": "Need a concrete action for the referenced files, not just file names.",
+        }
+
+    return {
+        "is_actionable": False,
+        "suggested_mode": "clarify",
+        "reason": (
+            "Need a concrete repository task such as a code change, docs update, test update, "
+            "or repository analysis request."
+        ),
+    }
 
 
 def classify_file_role(path: str) -> str:
@@ -156,6 +291,13 @@ def analyze_task_goal(task_goal: str) -> dict[str, object]:
         required_roles = []
         verification_preset_hint = "default"
 
+    explicit_file_candidates = infer_task_file_candidates(task_goal)
+    actionability = infer_task_actionability(
+        task_goal,
+        intents=intents,
+        explicit_file_candidates=explicit_file_candidates,
+    )
+
     return {
         "task_goal": task_goal.strip(),
         "keywords": keywords,
@@ -164,7 +306,10 @@ def analyze_task_goal(task_goal: str) -> dict[str, object]:
         "desired_roles": desired_roles,
         "required_roles": required_roles,
         "verification_preset_hint": verification_preset_hint,
-        "explicit_file_candidates": infer_task_file_candidates(task_goal),
+        "explicit_file_candidates": explicit_file_candidates,
+        "is_actionable": bool(actionability["is_actionable"]),
+        "suggested_mode": str(actionability["suggested_mode"]),
+        "actionability_reason": str(actionability["reason"]),
     }
 
 
@@ -243,9 +388,47 @@ def build_target_file_reasons(
     return reasons
 
 
+def _split_task_clauses(task_goal: str) -> list[str]:
+    clauses: list[str] = []
+    current: list[str] = []
+    quote_char: str | None = None
+    escape_next = False
+
+    for char in task_goal:
+        if escape_next:
+            current.append(char)
+            escape_next = False
+            continue
+        if char == "\\":
+            current.append(char)
+            escape_next = True
+            continue
+        if quote_char is not None:
+            current.append(char)
+            if char == quote_char:
+                quote_char = None
+            continue
+        if char in {"'", '"'}:
+            quote_char = char
+            current.append(char)
+            continue
+        if char in {";", "\n"}:
+            clause = "".join(current).strip()
+            if clause:
+                clauses.append(clause)
+            current = []
+            continue
+        current.append(char)
+
+    clause = "".join(current).strip()
+    if clause:
+        clauses.append(clause)
+    return clauses
+
+
 def infer_patch_operations(task_goal: str) -> list[PatchOperation]:
     operations: list[PatchOperation] = []
-    clauses = [clause.strip() for clause in re.split(r"[;\n]+", task_goal) if clause.strip()]
+    clauses = _split_task_clauses(task_goal)
 
     for clause in clauses:
         for pattern in (_REPLACE_PATTERN, _CHANGE_PATTERN, _RENAME_PATTERN):

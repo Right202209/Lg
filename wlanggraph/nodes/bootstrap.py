@@ -22,6 +22,9 @@ def bootstrap_node(state: GraphState) -> GraphState:
             "dry_run": bool(state.get("dry_run", True)),
             "allow_writes": bool(state.get("allow_writes", False)),
             "allow_shell": bool(state.get("allow_shell", False)),
+            "max_files_changed": int(state.get("limits", {}).get("files_changed", 0)),
+            "max_patch_operations": int(state.get("limits", {}).get("patch_operations", 0)),
+            "max_file_write_bytes": int(state.get("limits", {}).get("file_write_bytes", 0)),
         },
         "messages": [f"Bootstrapped task for workspace {workspace_root}."],
         "trace_events": [

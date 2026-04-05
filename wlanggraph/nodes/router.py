@@ -20,7 +20,7 @@ def router_node(state: GraphState) -> GraphState:
     else:
         route_name = "fail"
 
-    if kind == "repeated_same_failure":
+    if kind in {"repeated_same_failure", "no_progress_failure"}:
         route_name = "fail"
 
     return {

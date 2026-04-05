@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 from wlanggraph.nodes.diagnose import diagnose_node
 from wlanggraph.nodes.verifier import verifier_node
-from wlanggraph.tools.verify import build_verification_policy, classify_verification_command
+from wlanggraph.tools.verify import (
+    build_verification_policy,
+    classify_verification_command,
+    run_verification_commands,
+)
 
 
 class VerificationToolTests(unittest.TestCase):
@@ -13,6 +20,38 @@ class VerificationToolTests(unittest.TestCase):
         self.assertEqual(classify_verification_command("ruff check ."), "lint")
         self.assertEqual(classify_verification_command("mypy wlanggraph"), "typecheck")
         self.assertEqual(classify_verification_command('python -c "print(1)"'), "custom")
+
+    def test_verification_policy_records_shell_free_argv(self) -> None:
+        command = f'"{sys.executable}" -c "print(\'ok\')"'
+        policy = build_verification_policy(
+            [command],
+            preset="default",
+            profile="custom",
+        )
+
+        entry = policy["commands"][0]
+        self.assertEqual(entry["argv"], [sys.executable, "-c", "print('ok')"])
+        self.assertEqual(entry["executable"], sys.executable)
+        self.assertFalse(entry["uses_shell"])
+        self.assertIsNone(entry["parse_error"])
+
+    @patch("wlanggraph.tools.verify.subprocess.run")
+    def test_run_verification_commands_executes_without_shell(self, mock_run) -> None:
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[sys.executable, "-c", "print('ok')"],
+            returncode=0,
+            stdout="ok\n",
+            stderr="",
+        )
+
+        command = f'"{sys.executable}" -c "print(\'ok\')"'
+        results = run_verification_commands(".", [command])
+
+        mock_run.assert_called_once()
+        args, kwargs = mock_run.call_args
+        self.assertEqual(args[0], [sys.executable, "-c", "print('ok')"])
+        self.assertFalse(kwargs["shell"])
+        self.assertEqual(results[0]["status"], "passed")
 
     def test_verifier_blocks_shell_execution_with_structured_results(self) -> None:
         result = verifier_node(
@@ -56,6 +95,27 @@ class VerificationToolTests(unittest.TestCase):
         self.assertEqual(result["status"], "verification_failed")
         self.assertEqual(result["last_error"]["kind"], "verification_command_not_allowed")
         self.assertEqual(result["verification_results"][0]["reason"], "unsafe_verification_command")
+
+    def test_verifier_rejects_unparseable_verification_commands(self) -> None:
+        result = verifier_node(
+            {
+                "workspace_root": ".",
+                "dry_run": False,
+                "allow_shell": True,
+                "plan": {
+                    "verification": ['python -c "print(1)'],
+                    "verification_policy": build_verification_policy(
+                        ['python -c "print(1)'],
+                        preset="default",
+                        profile="custom",
+                    ),
+                },
+            }
+        )
+
+        self.assertEqual(result["status"], "verification_failed")
+        self.assertEqual(result["last_error"]["kind"], "verification_command_not_allowed")
+        self.assertIn("could not be parsed", result["last_error"]["reason"])
 
     def test_diagnose_promotes_repeated_same_verification_failure(self) -> None:
         first = diagnose_node(

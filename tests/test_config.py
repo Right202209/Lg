@@ -30,3 +30,15 @@ class RunConfigTests(unittest.TestCase):
             config.verify_commands,
             ("python -m pytest", "ruff check ."),
         )
+
+    def test_build_run_config_stores_edit_budgets(self) -> None:
+        config = build_run_config(
+            "inspect repo",
+            max_files_changed=3,
+            max_patch_operations=7,
+            max_file_write_bytes=4096,
+        )
+
+        self.assertEqual(config.max_files_changed, 3)
+        self.assertEqual(config.max_patch_operations, 7)
+        self.assertEqual(config.max_file_write_bytes, 4096)

@@ -35,6 +35,7 @@ class GraphState(TypedDict, total=False):
     context_status: str
     selected_files_hash: str
     plan: dict[str, Any]
+    analysis_report: dict[str, Any]
     plan_round: int
     plan_status: str
     plan_hash: str
@@ -48,6 +49,8 @@ class GraphState(TypedDict, total=False):
     last_route: str | None
     failure_signature: str | None
     same_failure_count: int
+    progress_signature: str | None
+    no_progress_count: int
     policy_flags: dict[str, Any]
     pending_approval: dict[str, Any] | None
     last_error: dict[str, Any] | None
@@ -84,6 +87,9 @@ def build_initial_state(
             "context_rounds": run_config.max_context_rounds,
             "plan_rounds": run_config.max_plan_rounds,
             "retry_count": run_config.max_retry_count,
+            "files_changed": run_config.max_files_changed,
+            "patch_operations": run_config.max_patch_operations,
+            "file_write_bytes": run_config.max_file_write_bytes,
         },
         context_round=0,
         context_status="pending",
@@ -93,12 +99,15 @@ def build_initial_state(
         verify_round=0,
         retry_count=0,
         same_failure_count=0,
+        progress_signature=None,
+        no_progress_count=0,
         repo_summary="",
         repo_map={},
         selected_files=[],
         selected_file_snippets={},
         selected_files_hash="",
         plan={},
+        analysis_report={},
         plan_hash="",
         proposed_edits=[],
         applied_edits=[],

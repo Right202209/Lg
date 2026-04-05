@@ -1,222 +1,82 @@
-# LangGraph Coding Assistant PRD
+# LangGraph Coding Workflow PRD（Alpha 对齐版）
 
-## 1. 文档概述
+## 1. 文档说明
 
 ### 1.1 项目名称
 
-LangGraph Coding Assistant
+LangGraph Coding Workflow / LangGraph Coding Assistant
 
-### 1.2 项目定位
+### 1.2 本次更新目的
 
-基于 LangGraph 构建一个类似 Claude Code 的本地 coding assistant，在**不依赖 Claude Agent SDK** 的前提下，为指定代码仓库提供：
+- 更新时间：2026-04-05
+- 本文档用于把 PRD 从“目标蓝图”更新为“与当前仓库实现对齐的 Alpha PRD”
+- 重点不再是描述缺失的 planner/editor/verifier/router，而是明确：
+  - 当前已经落地了什么
+  - 当前仍不够强的地方
+  - 下一阶段应如何迭代
 
-- 仓库理解
-- 结构化规划
-- 受控编辑
-- 自动验证
-- 有限重试
-- 结果总结
+### 1.3 项目定位
 
-### 1.3 目标转变
+基于 LangGraph 构建本地 coding workflow，在不依赖 Claude Agent SDK 的前提下，为指定仓库提供：
 
-项目当前已具备 LangGraph 对话式 agent、CLI、checkpoint 持久化、基于 interrupt 的审批与恢复等基础能力，但整体仍偏向“聊天模型 + 工具调用”。本阶段目标是将其升级为**任务驱动、状态驱动、可恢复、可验证的代码工作流系统**。
+- 仓库上下文扫描
+- 结构化计划
+- 受控 patch 编辑
+- 审批式副作用执行
+- 验证与有限恢复
+- 结果总结与 trace 记录
 
----
+### 1.4 当前阶段判断
 
-## 2. 背景与现状
+当前仓库已经达到“workflow alpha”而非“聊天 agent 原型”：
 
-### 2.1 已有能力
-
-当前仓库已具备以下基础能力：
-
-- 基于 LangGraph 的主流程编排
-- CLI 交互入口，支持 thread_id 复用与会话清理
-- checkpoint 抽象，支持 memory 与 postgres
-- 基于 interrupt 的工具审批与恢复执行机制
-- 基础文件工具（创建目录、写文件）
-- 简单检索能力（博客检索、URL 解析）
-- 最小测试样例（覆盖 write_file 的审批中断与恢复）
-
-### 2.2 当前主要问题
-
-当前系统仍存在以下结构性缺口：
-
-- 主流程仍然偏向 `llm -> tool -> llm` 的简单循环
-- 缺少 repo map 与上下文检索层
-- 缺少显式 planner 节点
-- 缺少 patch-first 的 editor 节点
-- 缺少 verifier 节点与验证闭环
-- 缺少支持 retry / fail / finish 的 router 节点
-- 缺少统一运行配置对象，如 `workspace_root`、`dry_run`、`allow_writes`
-- 当前状态模型过薄，仍以 `messages` 驱动为主
-- 缺少系统化测试框架与更完整的可观测性设计
-
-### 2.3 产品机会
-
-最合理的演进路径不是推倒重做，而是在现有 CLI、checkpoint、interrupt 审批基础上，补齐：
-
-- context
-- planning
-- policy
-- edit
-- verify
-- diagnose / route
-
-从而形成完整的任务执行闭环。
+- 主图、状态模型、审批恢复、patch 编辑、验证、诊断、路由均已落地
+- 主要矛盾已经从“有没有”转为“规划是否足够智能、上下文是否足够强、验证是否足够安全、回放是否足够完整”
 
 ---
 
-## 3. 产品目标
+## 2. 当前产品快照
 
-### 3.1 核心目标
+### 2.1 当前可运行能力
 
-构建一个可在指定工作区内安全运行的 LangGraph coding assistant，支持：
+- 单一 CLI 入口，支持 `analyze`、`plan`、`edit` 三种模式
+- 默认安全：`dry_run=True`、`allow_writes=False`、`allow_shell=False`
+- 工作区路径边界约束
+- 基于 interrupt 的审批与恢复
+- 结构化 patch 应用与 diff 预览
+- 验证命令 preset / override
+- 失败诊断、重试路由与最终摘要
+- memory / postgres checkpointer
+- trace JSON 输出
 
-1. 理解代码仓库结构
-2. 基于任务生成结构化计划
-3. 对目标文件进行最小必要修改
-4. 修改后执行验证命令
-5. 在失败时进行有限次自动恢复
-6. 输出清晰的执行总结
-
-### 3.2 成功标准
-
-系统完成后应满足：
-
-- 默认仅在指定 `workspace_root` 内操作
-- 默认安全：`dry_run = true`、`allow_writes = false`、`allow_shell = false`
-- 支持 `plan -> edit -> verify -> diagnose -> route` 闭环
-- 优先生成并应用 patch，而不是整文件覆盖
-- 支持 interrupt 审批与同一 thread state 下的恢复
-- 支持最小可用的单元测试与集成测试
-- 支持结构化日志与可观测执行记录
-
-### 3.3 核心原则
-
-1. **系统负责边界与执行，LLM 负责决策与计划**
-2. **默认安全，显式授权后才允许副作用**
-3. **patch-first，尽量最小修改**
-4. **失败要可分类、可恢复、可终止**
-5. **以 state 驱动系统，而不是以 messages 驱动系统**
-
----
-
-## 4. 非目标
-
-本阶段不做以下内容：
-
-- 多用户协作平台
-- IDE 插件
-- 云端任务调度
-- 自动执行高风险 shell 命令
-- 大规模代码索引服务
-- 通用网页 Agent
-- 远程仓库托管集成
-- 实时代码补全
-- 大模型训练或微调
-
----
-
-## 5. 目标用户与使用场景
-
-### 5.1 目标用户
-
-- 希望在本地仓库中使用 AI 辅助改代码的开发者
-- 需要保留审批权和安全边界的个人开发环境用户
-
-### 5.2 使用场景
-
-- 修复小范围 bug
-- 新增或修改测试
-- 更新配置文件
-- 小范围重构
-- 先分析仓库，再给出实施计划
-- 在 dry-run 模式下只输出拟议修改和验证方案
-
----
-
-## 6. 核心用户故事
-
-1. **仓库理解**  
-   作为开发者，我希望 agent 在修改前先理解仓库结构与相关文件，而不是盲目写文件。
-
-2. **结构化计划**  
-   作为开发者，我希望 agent 在执行前给出明确计划，包括目标文件、修改理由和验证步骤。
-
-3. **受控编辑**  
-   作为开发者，我希望 agent 优先以 patch 的方式做小范围修改，并且修改范围受策略限制。
-
-4. **审批与恢复**  
-   作为开发者，我希望对关键写操作和高风险执行进行审批，并能在中断后恢复任务。
-
-5. **自动验证**  
-   作为开发者，我希望 agent 在修改后自动运行测试或静态检查，并根据结果决定是否重试。
-
-6. **结果总结**  
-   作为开发者，我希望 agent 在完成后输出简洁可读的总结，包括改了什么、验证了什么、还剩什么风险。
-
----
-
-## 7. 产品范围
-
-### 7.1 In Scope
-
-- LangGraph 编排的 coding workflow
-- 本地 CLI 任务入口
-- 工作区沙箱
-- repo map 与上下文检索
-- planning / review / policy / editing / verifying / diagnose / routing 节点
-- patch 工具与文件工具
-- 测试、lint、type-check 验证能力
-- checkpoint 与 interrupt 恢复
-- 结构化日志与运行记录
-
-### 7.2 Out of Scope
-
-- GUI 界面
-- 远程仓库托管集成
-- 实时代码补全
-- 通用网页自动化
-- 大规模分布式索引服务
-
----
-
-## 8. 系统工作流设计
-
-### 8.1 目标图
-
-系统主图定义如下：
+### 2.2 当前主工作流
 
 ```text
 START
   -> bootstrap
   -> context_scan
   -> context_select
-       ├─[上下文不足]──────────────┐
-       └─[上下文足够] -> planner  │
-                                   │
-  -> plan_review                   │
-       ├─[需要更多上下文] -> context_scan ┘
-       ├─[计划需要重写] -> planner
-       ├─[只分析 / 只出计划] -> finish
-       └─[计划可执行] -> policy_check
-
+       ├─[needs_more_context] -> context_scan
+       └─[ready|maxed_out] -> planner
+  -> plan_review
+       ├─[needs_context] -> context_scan
+       ├─[needs_replan] -> planner
+       ├─[analyze_only|plan_only|failed] -> finish
+       └─[ready|ready_proposal_only] -> policy_check
+  -> policy_check
+       ├─[awaiting_approval] -> approval_gate
+       ├─[policy_denied] -> finish
+       └─[policy_ready] -> editor
   -> approval_gate
-       ├─[override policy] -> policy_check
-       ├─[approved] -> editor
+       ├─[approval_granted] -> policy_check
        └─[cancelled] -> finish
-
   -> editor
-       ├─[patch 失败] -> diagnose
-       └─[编辑成功] -> verifier
-
+       ├─[edit_failed] -> diagnose
+       └─[edit_ready_for_verify] -> verifier
   -> verifier
-       ├─[验证通过] -> finish
-       └─[验证失败] -> diagnose
-
+       ├─[verification_failed] -> diagnose
+       └─[verification_passed] -> finish
   -> diagnose
-       -> router
-
   -> router
        ├─[retry_edit] -> editor
        ├─[replan] -> planner
@@ -224,940 +84,728 @@ START
        └─[fail] -> finish
 ```
 
-### 8.2 设计目标
+### 2.3 当前成熟度结论
 
-这张图相比线性流程新增了三类回环：
-
-1. **上下文补全环**  
-   `context_scan -> context_select -> context_scan`  
-   用于上下文不足时扩大检索范围。
-
-2. **计划修正环**  
-   `planner -> plan_review -> planner / context_scan`  
-   用于计划质量不足或上下文覆盖不足时收敛到可执行计划。
-
-3. **执行恢复环**  
-   `editor / verifier -> diagnose -> router -> editor / planner / context_scan`  
-   用于 patch 失败、验证失败或目标文件选错时进行分类恢复。
-
-### 8.3 工作模式
-
-系统支持三种模式：
-
-- `analyze`：只理解仓库并输出分析
-- `plan`：理解仓库并输出计划，不执行编辑
-- `edit`：完整执行 `plan -> edit -> verify` 闭环
+- 已达成：安全边界、状态机闭环、审批恢复、最小 patch-first、最小验证闭环、最小测试覆盖
+- 未达成：模型驱动规划、symbol-level context、严格验证 allowlist、执行回放分析、复杂自然语言改动能力
 
 ---
 
-## 9. 节点职责定义
+## 3. 当前已落地能力
 
-### 9.1 bootstrap
+### 3.1 CLI 与运行配置
 
-职责：
+当前 CLI 已支持：
 
-- 初始化 `run_id`
-- 规范化 `workspace_root`
-- 注入运行配置与默认策略
-- 初始化状态与计数器
+- `--workspace-root`
+- `--mode analyze|plan|edit`
+- `--dry-run / --no-dry-run`
+- `--allow-writes`
+- `--allow-shell`
+- `--verify-preset default|fast|none`
+- `--verify-command`
+- `--trace-path`
+- `--thread-id`
+- `--checkpointer memory|postgres`
+- `--checkpoint-dsn`
+- `--json`
 
-不负责：
+`RunConfig` 已显式建模：
 
-- 检索
-- 规划
-- 编辑
-
-### 9.2 context_scan
-
-职责：
-
-- 构建 repo map
-- 识别顶层目录、配置文件、测试目录
-- 初步召回与任务相关的候选文件
-- 读取文件片段
-
-### 9.3 context_select
-
-职责：
-
-- 判断当前上下文是否足够支撑规划
-- 判断是否需要扩大检索范围
-- 限制 context 回环次数
-
-### 9.4 planner
-
-职责：
-
-- 基于任务目标与当前上下文生成结构化计划
-
-要求：
-
-- 只输出结构化 plan
-- 不执行任何副作用操作
-
-### 9.5 plan_review
-
-职责：
-
-- 检查 plan 是否完整、可执行、与当前上下文一致
-- 判断是否需要 replan 或 recontext
-- 支持“只出计划不执行”的模式
-
-### 9.6 policy_check
-
-职责：
-
-- 校验路径是否越界
-- 校验当前策略是否允许写入 / shell
-- 校验计划是否超出风险阈值
-- 决定是否进入审批流程
-
-### 9.7 approval_gate
-
-职责：
-
-- 承接 interrupt 审批
-- 支持 approve / cancel / override policy
-- 审批后的策略变更必须重新进入 `policy_check`
-
-### 9.8 editor
-
-职责：
-
-- 基于 plan 生成 patch
-- 应用 patch
-- 记录拟议变更与已应用变更
-
-要求：
-
-- 优先 patch-first
-- dry-run 模式下仅生成拟议变更，不落盘
-
-### 9.9 verifier
-
-职责：
-
-- 执行验证命令
-- 收集并结构化记录验证结果
-
-默认支持：
-
-- `pytest`
-- `ruff check .`
-- `mypy wlanggraph`
-
-### 9.10 diagnose
-
-职责：
-
-- 诊断失败原因
-- 生成失败签名
-- 决定推荐恢复动作
-
-最小失败分类：
-
-- `patch_generation_failed`
-- `patch_context_mismatch`
-- `test_failed`
-- `lint_failed`
-- `typecheck_failed`
-- `policy_denied`
-- `path_out_of_bounds`
-- `shell_not_allowed`
-- `repeated_same_failure`
-
-### 9.11 router
-
-职责：
-
-- 根据失败分类、重试次数、重复失败情况选择下一跳：
-  - `retry_edit`
-  - `replan`
-  - `recontext`
-  - `fail`
-
-### 9.12 finish
-
-职责：
-
-- 输出执行总结
-- 支持 completed / failed / cancelled / plan-only 四种结束类型
-
----
-
-## 10. 状态模型需求
-
-建议引入显式 `GraphState`，至少包含：
-
-### 10.1 基础字段
-
-- `run_id`
-- `thread_id`
 - `task_goal`
-- `mode`
-- `status`
-
-### 10.2 环境字段
-
 - `workspace_root`
+- `mode`
+- `dry_run`
+- `allow_writes`
+- `allow_shell`
+- `trace_path`
+- `verify_preset`
+- `verification_profile`
+- `verify_commands`
+- `max_context_rounds`
+- `max_plan_rounds`
+- `max_retry_count`
 
-### 10.3 上下文字段
+### 3.2 State 与持久化
 
-- `repo_summary`
-- `selected_files`
-- `selected_file_snippets`
-- `context_round`
-- `context_status`
-- `selected_files_hash`
+`GraphState` 已覆盖以下核心维度：
 
-### 10.4 规划字段
+- 任务与运行标识：`run_id`、`thread_id`、`task_goal`、`mode`、`status`
+- 执行策略：`dry_run`、`allow_writes`、`allow_shell`
+- 上下文：`repo_summary`、`repo_map`、`selected_files`、`selected_file_snippets`
+- 规划：`plan`、`plan_hash`、`plan_status`
+- 编辑：`proposed_edits`、`applied_edits`
+- 验证：`verification_results`
+- 控制：`retry_count`、`last_diagnosis`、`last_route`、`failure_signature`
+- 审批：`policy_flags`、`pending_approval`
+- 输出：`final_summary`、`trace_events`
 
-- `plan`
-- `plan_round`
-- `plan_status`
-- `plan_hash`
+Checkpointer 已支持：
 
-### 10.5 编辑字段
+- `memory`
+- `postgres`
+- 使用同一 `thread_id` 的 interrupt/resume 恢复
 
-- `proposed_edits`
-- `applied_edits`
-- `edit_round`
+### 3.3 轻量上下文扫描
 
-### 10.6 验证字段
+当前 `context_scan` / `repo_map` 已实现：
 
-- `verification_results`
-- `verify_round`
-
-### 10.7 控制字段
-
-- `retry_count`
-- `last_diagnosis`
-- `last_route`
-- `failure_signature`
-- `same_failure_count`
-
-### 10.8 安全与审批字段
-
-- `policy_flags`
-- `pending_approval`
-
-### 10.9 输出字段
-
-- `final_summary`
-- `messages`
-
----
-
-## 11. 功能需求
-
-### FR-1 统一 CLI 任务入口
-
-系统应提供统一 CLI 入口，支持：
-
-- 指定任务内容
-- 指定 `workspace_root`
-- 指定 `mode`
-- 指定 `dry_run`
-- 显式开启写权限
-- 显式开启 shell 权限
-- 指定 trace / log 输出位置
-- 指定 checkpoint 后端
-
-### FR-2 工作区安全边界
-
-所有文件读写、目录创建、patch 应用、shell 执行都必须：
-
-- 对路径做规范化
-- 校验路径位于 `workspace_root` 内
-- 越界时立即拒绝
-
-### FR-3 仓库上下文构建
-
-系统应在执行前构建轻量 repo context，至少包括：
-
-- 顶层目录与关键模块摘要
+- 顶层目录与顶层文件摘要
 - 配置文件识别
 - 测试目录识别
-- 与任务关键词相关的候选文件
-- 文件片段级上下文
+- 基于关键词、文件角色、文件片段的候选文件召回
+- 多轮 context 扩展时提高候选数量上限
 
-### FR-4 结构化计划生成
+当前文件角色识别已支持：
 
-系统应输出结构化计划，包含：
+- `source`
+- `test`
+- `docs`
+- `config`
+- `other`
+
+### 3.4 结构化规划
+
+当前 planner 已具备两条路径：
+
+- 显式 patch 语法任务：直接产出可执行 patch 计划
+- 模糊任务：产出 context-guided 的 proposal-only 计划
+
+当前启发式 patch 语法支持：
+
+- `replace ... with ... in ...`
+- `change ... to ... in ...`
+- `remove ... from ...`
+- `append ... to ...`
+- `prepend ... to ...`
+- `write/create ... to ...`
+- `insert ... before/after ... in ...`
+
+此外已实现：
+
+- 任务意图识别（docs / config / tests / refactor / bugfix / feature）
+- 非行动输入过滤（如问候语）
+- `edit` 模式中分析类请求的模式冲突识别
+- 验证 preset 自动推断：docs 任务偏向 `none`，config/refactor 可走 `fast`
+
+### 3.5 计划审查与收敛
+
+`plan_review` 已实现：
+
+- 非行动任务失败
+- 模式冲突失败
+- 缺少关键文件角色时回到 `context_scan`
+- 非 dry-run 且计划不可执行时回到 `planner`
+- dry-run 下允许 proposal-only 计划继续
+- 超出 `context_round` / `plan_round` 预算后失败终止
+
+### 3.6 策略检查与审批
+
+`policy_check` 已实现：
+
+- 目标路径与 patch 路径的 workspace 边界校验
+- 验证命令风险检查
+- 写权限与 shell 权限的显式审批请求
+- 审批 payload 中携带：
+  - `kind`
+  - `message`
+  - `requested_flags`
+  - `task_goal`
+  - `requested_commands`
+  - `verification_policy`
+
+`approval_gate` 已实现：
+
+- approve / cancel
+- 通过 JSON payload override 审批结果
+- 审批后重新回到 `policy_check` 再次评估
+
+### 3.7 Patch-first 编辑
+
+当前编辑链路已实现：
+
+- 按文件聚合 patch operations
+- dry-run 生成 diff 预览但不写盘
+- 非 dry-run 在允许写入时真正落盘
+- 支持操作：
+  - `replace_text`
+  - `append_text`
+  - `prepend_text`
+  - `write_file`
+  - `insert_before`
+  - `insert_after`
+- 对 patch context mismatch 做结构化失败返回
+
+### 3.8 验证闭环
+
+当前验证链路已实现：
+
+- 默认命令集：`pytest`、`ruff check .`、`mypy wlanggraph`
+- preset：`default` / `fast` / `none`
+- CLI override
+- dry-run 自动跳过验证并保留结构化结果
+- 无 `allow_shell` 时阻断验证并返回结构化 blocked 结果
+- 根据命令类型分类为 `test` / `lint` / `typecheck` / `custom`
+
+### 3.9 诊断、路由与收敛
+
+当前 diagnose/router 已实现：
+
+- 基于编辑失败或验证失败的失败分类
+- 稳定 failure signature
+- repeated same failure 检测
+- 路由：
+  - 验证失败 -> `retry_edit`
+  - patch 计划缺失 -> `replan`
+  - patch context mismatch -> `recontext`
+  - 其他 -> `fail`
+
+### 3.10 可观测性与测试
+
+当前 observability / tests 已具备：
+
+- 节点级 trace event
+- `--trace-path` JSON 落盘
+- 关键测试覆盖：
+  - `test_config.py`
+  - `test_filesystem.py`
+  - `test_patch_tool.py`
+  - `test_planner.py`
+  - `test_policy.py`
+  - `test_repo_map.py`
+  - `test_router.py`
+  - `test_tool_interrupts.py`
+  - `test_verifier.py`
+  - `test_workflow.py`
+
+---
+
+## 4. 当前主要缺口
+
+1. planner 仍是启发式规则系统  
+   当前规划依赖正则和任务意图判断，尚未进入真正的模型驱动规划阶段。
+
+2. 非精确任务在非 dry-run 下通常不可执行  
+   对“update app tests”这类模糊请求，当前系统可给计划，但不能可靠产出可执行 patch。
+
+3. analyze 模式与 plan 模式尚未形成明显产品分层  
+   当前 `analyze` 仍沿用 planner 结果，缺少专门的分析报告 schema。
+
+4. context 仍偏轻量  
+   当前只有 repo 摘要、关键词召回和文件片段，不具备 symbol-level 理解、依赖图、调用链或跨文件引用分析。
+
+5. verifier 的安全模型仍需加强  
+   当前执行层仍使用 `shell=True`，风险控制主要依赖命令检查和审批，尚未形成严格 allowlist / preset runner / shell-free 执行层。
+
+6. diagnose 仍偏粗粒度  
+   当前分类主要基于状态和命令类型，尚未系统利用 stderr、returncode、patch 结果细节做更稳健诊断。
+
+7. 可观测性仍停留在 trace 级别  
+   已有 trace file，但还没有完整回放、失败聚类、历史 run 比较和人工复盘支持。
+
+8. 仓库仍存在新旧实现并存  
+   新架构位于 `config/state/context/nodes/tools/observability`；旧的 `wlanggraph/utils/*` 仍保留对话工具流、URL/blog 检索与工具级 interrupt 逻辑。
+
+9. 架构蓝图与仓库文件仍有轻微偏差  
+   旧文档中提到的 `prompts.py`、`tools/search.py`、`context/indexer.py` 等模块，当前仓库并未落地。
+
+---
+
+## 5. 产品目标
+
+### 5.1 近期目标
+
+在不破坏现有 workflow alpha 的前提下，把系统提升为“可持续迭代的 coding assistant alpha”：
+
+- 保持默认安全
+- 提升自然语言任务到结构化计划的质量
+- 提升非 dry-run 可执行率
+- 提升验证与诊断的稳定性
+- 补齐回放与复盘能力
+
+### 5.2 中期目标
+
+- 引入模型辅助规划，但保留启发式 fallback
+- 引入更强的 repo context / index 层
+- 收敛 legacy utils，避免双轨架构长期并存
+- 让 `analyze / plan / edit` 三种模式具备清晰产品语义
+
+### 5.3 核心原则
+
+1. 系统负责边界、执行与恢复，模型负责决策与计划
+2. 默认安全，任何副作用必须显式授权
+3. patch-first，尽量最小修改
+4. 失败要可分类、可恢复、可终止
+5. 以 state 驱动工作流，而不是以对话消息驱动
+6. 在可测试性与智能性冲突时，优先保留可测试的底线实现
+
+---
+
+## 6. 目标用户与使用场景
+
+### 6.1 目标用户
+
+- 在本地仓库内做中小型修改的个人开发者
+- 需要保留审批权、回滚感知和安全边界的 AI 辅助编码用户
+- 愿意从“可审查工作流”而非“黑盒自动改代码”切入的团队
+
+### 6.2 当前适合的场景
+
+- 结构化 patch 任务
+- 小范围 bug 修复
+- 小范围测试调整
+- 文档或配置更新
+- dry-run 下的实施方案评审
+
+### 6.3 当前不适合的场景
+
+- 大范围跨模块重构
+- 依赖深层语义理解的复杂改动
+- 高风险 shell 自动化
+- 复杂 multi-step repo mining
+- 通用网页 agent / IDE 插件场景
+
+---
+
+## 7. 节点职责
+
+### 7.1 `bootstrap`
+
+- 规范化工作区
+- 注入初始 policy flags
+- 校验 workspace root 存在性
+
+### 7.2 `context_scan`
+
+- 读取 repo 摘要
+- 选择候选文件
+- 读取文件片段
+
+### 7.3 `context_select`
+
+- 判断上下文是否足够
+- 管理 context 轮次收敛
+
+### 7.4 `planner`
+
+- 解析任务目标
+- 生成结构化 plan
+- 决定验证 preset 与计划风险
+
+### 7.5 `plan_review`
+
+- 判断计划是否可执行
+- 选择 `needs_context` / `needs_replan` / `ready` / `failed`
+
+### 7.6 `policy_check`
+
+- 校验路径边界
+- 评估验证命令安全性
+- 生成审批请求
+
+### 7.7 `approval_gate`
+
+- 通过 interrupt 请求人工确认
+- 根据 resume payload 更新权限
+
+### 7.8 `editor`
+
+- 生成 proposed edits
+- 应用 patch plan
+- 返回 diff 与写盘结果
+
+### 7.9 `verifier`
+
+- 运行或跳过验证
+- 生成结构化 verification results
+
+### 7.10 `diagnose`
+
+- 归一化失败
+- 生成 failure signature
+- 检测 repeated same failure
+
+### 7.11 `router`
+
+- 基于失败类型决定 `retry_edit` / `replan` / `recontext` / `fail`
+
+### 7.12 `finish`
+
+- 汇总目标文件、变更、验证、诊断、剩余风险
+- 生成最终可读 summary
+
+---
+
+## 8. 状态模型与协议
+
+### 8.1 RunConfig
+
+核心配置：
 
 - 任务目标
-- 假设与限制
-- 目标文件
-- 计划修改项
-- 验证步骤
-- 风险级别
+- workspace root
+- 运行模式
+- dry-run / write / shell 权限
+- 验证 preset / override
+- 轮次与重试预算
+- trace 输出位置
 
-### FR-5 计划审查与收敛
+### 8.2 GraphState 字段分组
 
-系统应在计划执行前检查：
+建议以后继续维持以下稳定分组：
 
-- 计划完整性
-- 计划是否与上下文一致
-- 是否需要 replan / recontext
-- 是否为“只出计划”模式
+- 运行元数据
+- 策略与权限
+- 上下文
+- 规划
+- 编辑
+- 验证
+- 诊断与路由
+- 审批
+- 输出与 trace
 
-### FR-6 受控编辑
+### 8.3 审批协议
 
-系统应优先使用 patch 工具进行修改，并支持：
+当前主工作流使用统一的 policy approval payload，已验证字段包括：
 
-- 读取目标文件
-- 生成最小差异修改
-- 记录拟议变更
-- 记录已应用变更
-- patch 失败时显式报错
+- `kind`
+- `message`
+- `requested_flags`
+- `task_goal`
+- `requested_commands`
+- `verification_policy`
 
-### FR-7 写操作审批
-
-系统应对写操作提供审批机制：
-
-- 默认可读不可写
-- 写入前可中断审批
-- 支持 approve / cancel / policy override
-- 恢复时必须复用同一 thread state
-
-### FR-8 验证闭环
-
-系统应在编辑后执行验证，至少支持：
-
-- `pytest`
-- `ruff check .`
-- `mypy wlanggraph`
-
-验证结果需结构化记录，并传递给 diagnose / router 用于决策。
-
-### FR-9 失败诊断
-
-系统应对失败进行结构化分类，并支持：
-
-- 失败签名生成
-- 重复失败检测
-- 给出推荐恢复动作
-
-### FR-10 重试路由
-
-系统应支持有限次自动恢复，并满足：
-
-- 有明确失败原因才允许重试
-- 达到重试上限即结束
-- 同类失败重复出现时停止循环
-- 可根据失败类型回 `editor`、`planner` 或 `context_scan`
-
-### FR-11 持久化与恢复
-
-系统应支持：
-
-- memory checkpointer
-- postgres checkpointer
-- interrupt 后恢复执行
-- 保留线程级上下文
-
-### FR-12 结果总结
-
-系统完成后应输出：
-
-- 修改了哪些文件
-- 主要变更点
-- 运行了哪些验证
-- 是否全部通过
-- 剩余风险或人工确认项
-- 若失败，失败原因与停机位置
+后续若需要更细粒度审批，应在此 payload 基础上扩展，而不是再造一套独立协议。
 
 ---
 
-## 12. 非功能需求
+## 9. 功能需求与当前状态
 
-### NFR-1 安全性
-
-- 默认 `dry_run = true`
-- 默认 `allow_writes = false`
-- 默认 `allow_shell = false`
-- 所有副作用操作必须在策略允许后执行
-
-### NFR-2 可测试性
-
-- 关键模块必须支持单元测试
-- 复杂工作流必须支持集成测试
-- 测试尽量避免依赖真实外部 API
-- planner / diagnose / router 输出可 mock
-
-### NFR-3 可观测性
-
-- 每次运行应有 `run_id`
-- 应记录节点切换、工具调用、修改文件、验证结果
-- 日志不记录密钥和完整敏感内容
-- 支持失败回放与执行复盘
-
-### NFR-4 可维护性
-
-- 按职责拆分模块
-- state schema 明确
-- prompt 与节点逻辑解耦
-- 工具函数尽量纯函数化
-
-### NFR-5 性能
-
-- 不在 import 时执行网络抓取或重计算
-- repo context 以轻量摘要为主
-- 大文件读取需限制字节数与片段数
-- 限制 context / replan / retry 次数，避免无穷回环
+- FR-1 统一 CLI 入口：已落地。`cli.py` 已支持模式、权限、验证配置、trace、checkpoint、resume。
+- FR-2 工作区安全边界：已落地。`filesystem.py` 会规范化路径并阻止越界访问。
+- FR-3 轻量 repo context：已落地但能力有限。已支持候选文件召回与摘要，不支持 symbol-level index。
+- FR-4 结构化计划生成：部分落地。已有结构化 `plan`，但规划逻辑仍是启发式规则。
+- FR-5 计划审查与收敛：已落地。已支持 `needs_context`、`needs_replan`、`ready_proposal_only`、失败终止。
+- FR-6 patch-first 编辑：已落地。支持多类结构化 patch operation、dry-run diff 和真实落盘。
+- FR-7 写权限与 shell 审批：已落地。主工作流通过 `policy_check -> approval_gate` 管理。
+- FR-8 验证闭环：部分落地。已有 preset / override / blocked / skipped / passed / failed，但执行策略仍偏宽松。
+- FR-9 失败诊断：部分落地。已有分类与签名，但粒度仍粗。
+- FR-10 重试路由：已落地。已具备 retry / replan / recontext / fail 的最小闭环。
+- FR-11 持久化与恢复：已落地。memory / postgres checkpointer 和 interrupt resume 已通。
+- FR-12 结果总结：已落地。`finish` 节点会汇总计划、修改、验证、失败原因与剩余风险。
+- FR-13 自然语言可执行编辑计划：待增强。当前仅显式 patch 语法具有高可执行性。
+- FR-14 专用 analyze 输出：待增强。当前 analyze 更像“只做到 plan_review 的 workflow”。
+- FR-15 执行回放与历史分析：待增强。当前只有 trace file，没有 run replay 产品层能力。
 
 ---
 
-## 13. 核心策略
+## 10. 非功能要求
 
-### 13.1 最小修改策略
+### 10.1 安全性
 
-- 优先 patch
-- 尽量单文件、小范围修改
-- 超过阈值时拒绝执行
+必须保持：
 
-### 13.2 Fail-fast 策略
+- 默认 `dry_run=True`
+- 默认 `allow_writes=False`
+- 默认 `allow_shell=False`
+- 所有路径都受 `workspace_root` 限制
+- 所有副作用都必须显式过策略与审批
 
-以下情况直接失败：
+### 10.2 可测试性
 
-- 路径越界
-- 未授权写入
-- patch 无法定位且不可恢复
-- 验证失败且错误无变化
-- 需要 shell 但当前未授权
-- context / plan / retry 超出上限
+必须保持：
 
-### 13.3 Dry-run 策略
+- planner 可单测
+- patch tool 可单测
+- policy / verifier / router 可单测
+- workflow 主链路至少具备最小集成测试
+- 引入模型能力后仍应保留 deterministic fallback
 
-在 `dry_run` 下：
+### 10.3 可观测性
 
-- 允许理解仓库
-- 允许生成计划
-- 允许生成拟议变更
-- 不允许真实落盘
-- 不允许执行副作用 shell 命令
+当前要求：
 
-### 13.4 收敛策略
+- 每次 run 具有 `run_id`
+- 每个关键节点产生 trace event
+- 输出可写入 trace JSON
 
-为避免无穷回环，至少要求：
+后续必须补齐：
 
-- `context_round` 上限：2
-- `plan_round` 上限：2
-- `retry_count` 上限：2~3
-- `same_failure_count` 超过阈值时必须升级或终止
+- 回放
+- 失败聚类
+- 历史比较
+- 敏感信息脱敏策略
 
----
+### 10.4 可维护性
 
-## 14. 验证策略
+必须保持：
 
-### 14.1 结构验证
+- 新主路径集中在 `config / state / context / nodes / tools / observability`
+- 不再新增对 legacy `utils/*` 的依赖
+- 文档、代码和测试中的模块边界保持一致
 
-- 文件是否存在
-- patch 是否成功应用
-- 目标文件是否被修改
+### 10.5 性能与平台兼容
 
-### 14.2 静态验证
-
-- `ruff check .`
-- `mypy wlanggraph`
-
-### 14.3 行为验证
-
-- `pytest`
-- 定向测试文件执行
-
-### 14.4 失败诊断映射
-
-- patch 失败：优先 `replan` 或 `recontext`
-- lint / mypy 失败：优先 `retry_edit`
-- 测试失败：视错误特征选择 `retry_edit` 或 `replan`
-- 路径 / 权限错误：直接 fail
+- repo context 继续走轻量摘要路线
+- 大文件读取仍需上限控制
+- Windows / POSIX 路径处理都应继续受测
+- 避免 import-time 重型初始化进入主 workflow 链路
 
 ---
 
-## 15. 信息架构与模块规划
+## 11. 已确认的关键决策
 
-建议目录结构如下：
+1. 保持 LangGraph 作为编排层
+2. 不引入 Claude Agent SDK
+3. 保留单一 CLI 入口，由 `--mode` 区分行为
+4. 继续以结构化 patch schema 为主，而不是直接执行原始自由格式 diff
+5. 写权限与 shell 权限共用一套 interrupt/resume 审批框架
+6. planner 进入 LLM 化之前，保留启发式 fallback 以保证测试稳定性
+7. 默认验证命令保留 preset，并允许当前 run 级别的 CLI override
+8. failure signature 优先追求稳定、可归类、可测试，而不是“尽量包含所有 stderr 文本”
+
+---
+
+## 12. 当前仓库映射
+
+### 12.1 主路径
 
 ```text
 wlanggraph/
 ├── agent.py
 ├── cli.py
 ├── config.py
-├── prompts.py
+├── planning.py
 ├── persistence.py
-├── state/
-│   └── schema.py
+├── context/
+│   └── repo_map.py
 ├── nodes/
+│   ├── approval_gate.py
 │   ├── bootstrap.py
 │   ├── context_scan.py
 │   ├── context_select.py
+│   ├── diagnose.py
+│   ├── editor.py
+│   ├── finish.py
 │   ├── planner.py
 │   ├── plan_review.py
 │   ├── policy_check.py
-│   ├── approval_gate.py
-│   ├── editor.py
-│   ├── verifier.py
-│   ├── diagnose.py
 │   ├── router.py
-│   └── finish.py
+│   └── verifier.py
+├── observability/
+│   └── logging.py
+├── state/
+│   └── schema.py
 ├── tools/
 │   ├── filesystem.py
-│   ├── search.py
 │   ├── patch.py
 │   └── verify.py
-├── context/
-│   ├── repo_map.py
-│   └── indexer.py
-└── observability/
-    └── logging.py
+└── utils/
+    ├── prehandle.py
+    ├── state.py
+    ├── tool.py
+    └── nodes.py
 ```
 
----
+### 12.2 测试路径
 
-## 16. 里程碑规划
+```text
+tests/
+├── test_config.py
+├── test_filesystem.py
+├── test_patch_tool.py
+├── test_planner.py
+├── test_policy.py
+├── test_repo_map.py
+├── test_router.py
+├── test_tool_interrupts.py
+├── test_verifier.py
+└── test_workflow.py
+```
 
-### Milestone 1：安全基础版
+### 12.3 与旧蓝图的差异
 
-交付内容：
+当前应以仓库现状为准，而不是继续假设以下模块已经存在：
 
-- `config.py`
-- 安全 CLI 参数
-- workspace sandbox
-- GraphState 初版
-- 基础测试框架
+- `wlanggraph/prompts.py`
+- `wlanggraph/tools/search.py`
+- `wlanggraph/context/indexer.py`
 
-验收标准：
+此外需要明确：
 
-- 支持 dry-run
-- 所有文件操作受 `workspace_root` 限制
-- 未授权写入会被拒绝
-
-### Milestone 2：仓库理解与计划版
-
-交付内容：
-
-- repo map
-- `context_scan` / `context_select`
-- `planner`
-- `plan_review`
-- prompts 拆分
-
-验收标准：
-
-- 可以输出仓库摘要
-- 可以生成结构化计划
-- 可以判断上下文是否足够
-- 未授权时不执行编辑
-
-### Milestone 3：受控编辑与审批版
-
-交付内容：
-
-- filesystem / search / patch 工具
-- `policy_check`
-- `approval_gate`
-- `editor`
-
-验收标准：
-
-- 可以完成小范围 patch 编辑
-- patch 失败可显式报错
-- dry-run 不落盘
-- 审批后可恢复执行
-
-### Milestone 4：验证闭环版
-
-交付内容：
-
-- `verifier`
-- `diagnose`
-- `router`
-- structured logging
-- 集成测试
-
-验收标准：
-
-- 支持 `plan -> edit -> verify`
-- 验证失败可分类
-- 可根据失败类型回 `editor` / `planner` / `context_scan`
-- 执行过程可追踪
-
-### Milestone 5：稳定性与复盘版
-
-交付内容：
-
-- 失败签名与重复失败检测
-- 执行回放
-- 更细粒度日志
-- 更完善的单元 / 集成测试
-
-验收标准：
-
-- 同类失败不会无限循环
-- 失败原因可复盘
-- 路由行为可测试
+- `planning.py` 目前承担了大量规划与任务解析逻辑
+- `wlanggraph/utils/*` 仍保存早期工具流与检索逻辑，尚未完全退场
 
 ---
 
-## 17. 测试要求
+## 13. 下一阶段工作包
 
-### 17.1 单元测试
-
-至少覆盖：
-
-- 配置解析
-- 路径沙箱
-- 文件读取限制
-- patch 成功与失败
-- planner 输出结构
-- plan_review 状态流转
-- router 状态流转
-- diagnose 分类逻辑
-- 审批恢复逻辑
-
-### 17.2 集成测试
-
-至少覆盖：
-
-- `context_scan -> planner -> plan_review` happy path
-- `plan_review -> context_scan` 回环
-- `policy_check -> approval_gate -> policy_check` 回环
-- `editor -> verifier -> diagnose -> router -> editor` 回环
-- verifier 失败后 replan
-- 越界写入拒绝
-- dry-run 不落盘
-
----
-
-## 18. 风险与依赖
-
-### 18.1 主要风险
-
-- 当前实现仍可能存在 import-time 副作用
-- prompt 与工具定义耦合较深
-- patch-first 实现复杂度高于预期
-- shell 验证引入后风险显著上升
-- 真实模型输出不稳定会影响测试可靠性
-- 多回环图若无收敛策略，容易产生死循环
-
-### 18.2 外部依赖
-
-- LangGraph
-- LangChain
-- OpenAI 或兼容模型接口
-- pytest / ruff / mypy
-- 可选 postgres checkpointer
-
----
-
-## 19. 关键决策
-
-1. 保持 LangGraph 作为编排层
-2. 不引入 Claude Agent SDK
-3. 默认安全优先
-4. 程序负责边界与执行，LLM 负责决策与计划
-5. 从单轮工具循环升级为多阶段任务工作流
-6. 使用带回环的状态机，而不是单向线性流程
-7. patch-first 是默认编辑策略
-8. diagnose / router 分离，避免把所有恢复逻辑塞进一个节点
-
----
-
-## 20. 开放问题
-
-在实施前仍需明确以下问题：
-
-1. patch 工具采用 unified diff 还是自定义 patch schema
-2. verifier 默认命令是否允许用户 override
-3. plan-only / analyze-only 模式的 CLI 入口如何设计
-4. shell 审批是否与写审批共用一套 interrupt 协议
-5. 失败签名的生成规则如何定义，才能兼顾稳定性与可测试性
-6. 是否需要在第二阶段引入更轻量的 repo index，而不是一次性完整 repo map
-
----
-
-## 21. 下一步实施建议
-
-优先启动以下工作：
-
-1. 先落 `GraphState` 与新版图结构
-2. 增加 `plan_review` 与 `diagnose` 两个关键节点
-3. 先把系统变成“安全、会理解仓库、会输出可执行计划”的 agent
-4. 再逐步进入受控编辑与验证闭环
-5. 最后补齐失败分类、回环收敛与执行复盘
-
-这样可以在不推倒现有工程的前提下，把当前 demo 平滑升级成一个真正可用的 LangGraph coding assistant。
-
----
-
-## 22. 开放问题建议决议
-
-为避免实施阶段反复摇摆，建议先对第 20 节中的开放问题做如下默认决议。
-
-### 22.1 patch 工具协议
-
-建议采用“两层协议”：
-
-- 第一层继续使用当前更容易测试与校验的 `PatchOperation` 结构
-- 第二层在后续需要时增加 unified diff adapter，将 diff 解析后再转换成内部结构化操作
-- 不建议第一阶段直接执行原始自由格式 diff，以免增加路径越界、上下文漂移与测试不稳定性
-
-结论：
-
-- **Phase 1 / Phase 2 使用结构化 patch schema**
-- **Phase 3 再考虑兼容 unified diff 输入**
-
-### 22.2 verifier 默认命令与 override 策略
-
-建议保留默认验证命令，同时允许 CLI override，但必须满足以下约束：
-
-- 默认命令集仍为 `pytest`、`ruff check .`、`mypy wlanggraph`
-- CLI 传入的 override 仅替换当前 run 的验证步骤
-- 非 dry-run 下，任何 shell 验证都必须经过 `policy_check -> approval_gate`
-- 后续可增加 allowlist / preset 概念，而不是允许任意命令静默执行
-
-结论：
-
-- **允许 override**
-- **override 不绕过审批**
-- **默认命令集保留为安全兜底**
-
-### 22.3 plan-only / analyze-only CLI 设计
-
-建议保持单一 CLI 入口，通过 `--mode analyze|plan|edit` 区分模式，而不是拆成多个子命令。
-
-原因：
-
-- 当前 `RunConfig` 与 `GraphState` 已以内置 `mode` 驱动
-- 单入口更利于复用 checkpoint / thread_id / interrupt 恢复逻辑
-- 对测试与文档更友好，不需要维护多套入口语义
-
-结论：
-
-- **保留单入口 CLI**
-- **模式差异交由图内节点与 router 控制**
-
-### 22.4 shell 审批协议设计
-
-建议写审批与 shell 审批共用同一套 interrupt 协议外壳，但在 payload 中显式区分请求内容。
-
-建议 payload 至少包含：
-
-- `kind`
-- `message`
-- `requested_flags`
-- `task_goal`
-- 可选 `requested_commands`
-
-结论：
-
-- **共用同一套 interrupt/resume 机制**
-- **通过 payload 字段区分写权限与 shell 权限**
-- **未来若需要按命令逐条审批，可在不破坏当前协议的前提下扩展**
-
-### 22.5 失败签名生成规则
-
-建议失败签名由以下稳定字段组成后做 hash：
-
-- `diagnosis.kind`
-- 规范化后的 `reason`
-- 失败命令名或 patch 操作类型
-- `target_files`
-- 可选 `plan_hash`
-
-规范化时应去除：
-
-- 绝对路径
-- 时间戳
-- duration
-- 明显不稳定的行号 / 临时 ID
-
-结论：
-
-- **失败签名优先追求稳定与可测试性**
-- **避免直接 hash 原始 stderr 全量文本**
-
-### 22.6 repo index 演进策略
-
-建议第二阶段先引入轻量 index，而不是直接上“完整 repo map 服务”。
-
-优先级如下：
-
-1. 顶层目录 / 配置文件 / 测试目录识别
-2. 基于关键词与路径模式的候选文件召回
-3. 可选的 symbol-level 摘要
-4. 必要时再考虑更重的索引结构
-
-结论：
-
-- **先轻量检索，后重型索引**
-- **先解决小仓库与中小任务可用性，再解决复杂仓库召回率**
-
----
-
-## 23. 当前仓库映射与差距
-
-以下内容用于把本文档映射到当前代码仓库，避免 PRD 与实现脱节。
-
-### 23.1 当前已落地的模块
-
-当前分支已经存在以下关键实现：
-
-- `wlanggraph/agent.py`：组装主图与节点回环
-- `wlanggraph/cli.py`：统一 CLI 入口，支持 `mode`、`dry_run`、审批恢复、trace 输出
-- `wlanggraph/config.py`：`RunConfig` 与运行配置构建
-- `wlanggraph/state/schema.py`：`GraphState`、稳定 hash、初始状态构建
-- `wlanggraph/context/repo_map.py`：轻量 repo context 构建
-- `wlanggraph/planning.py`：基于任务文本的启发式 patch 推断
-- `wlanggraph/nodes/*`：bootstrap、context、planner、review、policy、approval、editor、verifier、diagnose、router、finish
-- `wlanggraph/tools/filesystem.py`：工作区路径解析、读写边界控制
-- `wlanggraph/tools/patch.py`：结构化 patch 应用与 diff 预览
-- `wlanggraph/tools/verify.py`：验证命令执行
-- `wlanggraph/observability/logging.py`：trace event 记录与落盘
-- `tests/test_workflow.py`、`tests/test_router.py`、`tests/test_patch_tool.py` 等：最小闭环测试
-
-### 23.2 按当前实现判断的阶段位置
-
-从代码现状看，本项目已经不再只是“聊天 agent 原型”，而是已经具备了 PRD 中的大部分骨架：
-
-- 图结构与主要节点已经具备
-- `plan -> review -> policy -> approval -> edit -> verify -> diagnose -> router` 闭环已经存在
-- `dry_run`、`allow_writes`、`allow_shell` 已经进入显式配置
-- interrupt 审批与恢复已可工作
-- workflow、router、patch、config、filesystem 已有测试覆盖
-
-因此更准确的判断是：
-
-- **Milestone 1 已基本具备**
-- **Milestone 2 / 3 / 4 已有 alpha 级落地**
-- **当前主要问题从“有没有”转向“够不够稳、够不够强、够不够通用”**
-
-### 23.3 当前实现与目标状态的主要差距
-
-尽管主骨架已存在，仍有若干关键差距需要在 PRD 中明确：
-
-1. planner 仍以启发式规则为主  
-   当前 `planning.py` 更像命令模式解析器，适合精确任务，不足以覆盖自然语言的模糊开发需求。
-
-2. context_scan 仍偏轻量  
-   当前 repo context 主要基于关键词匹配、顶层目录摘要与文件片段，不具备 symbol-level 理解与跨文件依赖判断。
-
-3. verifier 仍偏宽松  
-   当前验证执行依赖 shell 命令，后续需要更严格的 allowlist、命令分级审批与平台兼容策略。
-
-4. diagnose 分类仍较粗  
-   当前部分失败分类依赖命令名推断，尚未形成基于 stderr / returncode / patch 结果的更稳健诊断模型。
-
-5. 可观测性仍以 trace event 为主  
-   当前已有 trace，但尚未形成完整的执行回放、失败聚类与 run 历史分析能力。
-
-6. 新旧实现存在并存痕迹  
-   仓库中仍保留 `wlanggraph/utils/*` 这类旧路径，后续需要明确是否保留兼容层，避免架构双轨长期共存。
-
----
-
-## 24. 下一阶段实施工作包
-
-在当前代码基础上，建议按以下工作包推进，而不是再次大范围重构。
-
-### WP-1 收敛模块边界
+### WP-1 规划层升级为“结构化决策器”
 
 目标：
 
-- 明确 `config / state / nodes / tools / context / observability` 为主路径
-- 处理 `wlanggraph/utils/*` 的兼容策略
-- 避免同一职责散落在新旧两套模块中
+- 引入模型辅助 planning
+- 让模糊任务也能产出可审查、可执行的 edit plan
+- 保留启发式 fallback
 
 验收标准：
 
-- 主流程 import 路径单一
-- 新增代码不再依赖旧模块命名
-- 文档中的模块结构与仓库一致
+- 模糊任务在 dry-run 下稳定产出结构化 plan
+- 一部分模糊任务在非 dry-run 下可产出可执行 patch plan
+- planner 输出 schema 稳定、可测试
 
-### WP-2 升级 planner 为“结构化决策器”
+### WP-2 升级 context 与候选文件召回
 
 目标：
 
-- 保留当前启发式 patch 推断作为 fallback
-- 引入更稳定的结构化 plan 输出协议
-- 支持更自然的任务表达，而不仅是 `replace ... with ... in ...`
+- 增强 repo summary
+- 增加 symbol-level / import-level 摘要接口
+- 提升候选文件首轮命中率
 
 验收标准：
 
-- planner 对模糊任务仍能产出可审查计划
-- plan 字段稳定、可测试
-- 无法生成可执行 patch 时，也能输出合理的 plan-only 结果
+- 相关文件在首轮 context 召回中的命中率提升
+- 大文件与候选数量仍受预算约束
+- `context_scan -> context_select` 的回环具有真实信息增量
 
-### WP-3 升级 context 与候选文件召回
-
-目标：
-
-- 扩展 repo summary
-- 改进候选文件排序
-- 为后续 symbol-level 或 indexer 奠定接口
-
-验收标准：
-
-- 与任务强相关的文件在首轮召回中命中率更高
-- 大文件读取与候选数量仍受上限控制
-- `context_scan -> context_select` 回环更有意义，而不是简单重复
-
-### WP-4 强化 verifier 与 policy
+### WP-3 强化 verifier 与 policy
 
 目标：
 
-- 对验证命令做 allowlist / preset 管理
-- 明确跨平台命令策略
-- 提升 shell 审批信息密度
+- 减少 `shell=True` 依赖
+- 引入更严格的 allowlist / preset runner
+- 提升 custom command 的审批信息密度
 
 验收标准：
 
 - 验证命令来源清晰
-- 未授权命令不会静默执行
-- shell 相关失败能被 diagnose 稳定识别
+- 未授权 custom command 不会静默执行
+- shell 相关失败可被 diagnose 稳定识别
 
-### WP-5 强化 diagnose / router 收敛能力
-
-目标：
-
-- 引入更稳定的失败签名
-- 扩展失败分类
-- 优化重复失败、无进展失败的终止规则
-
-验收标准：
-
-- 相同失败能被稳定识别
-- router 路由具备清晰可测试的因果关系
-- 不会在同类失败上无限循环
-
-### WP-6 补齐可观测性与回放
+### WP-4 强化 diagnose / router 收敛能力
 
 目标：
 
-- 把 trace 从“调试辅助”升级为“执行记录”
-- 支持失败复盘
-- 支持关键节点输入输出的摘要化记录
+- 扩展 failure kind
+- 引入“无进展失败”判定
+- 提升路由因果清晰度
 
 验收标准：
 
-- 每个 run 都可关联 `run_id` 与 `thread_id`
-- 可以复盘节点顺序、审批结果、验证结果、最终停机点
-- 日志与 trace 不泄露敏感内容
+- 相同失败稳定聚类
+- 无进展失败不会无限循环
+- router 行为可用测试覆盖
+
+### WP-5 补齐回放与运行分析
+
+目标：
+
+- 将 trace 从调试信息升级为执行记录
+- 支持失败复盘与 run 历史对比
+- 提供关键节点输入输出摘要
+
+验收标准：
+
+- 每次 run 可完整关联 `run_id` / `thread_id`
+- 能复盘节点顺序、审批记录、验证结果与停机点
+- 敏感信息默认脱敏
+
+### WP-6 收敛 legacy utils 与文档
+
+目标：
+
+- 明确 `utils/*` 的保留或迁移策略
+- 让 PRD、README、代码结构一致
+- 逐步消除双轨实现
+
+验收标准：
+
+- 新功能不再依赖 legacy 模块
+- 老测试迁移或被明确标记为兼容层测试
+- 文档中的架构图与仓库路径一致
 
 ---
 
-## 25. Alpha 退出标准
+## 14. 里程碑
 
-当以下条件满足时，可以认为该项目从“workflow alpha”进入“可持续迭代的 coding assistant alpha”：
+### Milestone 0：Workflow Alpha 基线
 
-1. 对中小型 Python 仓库，`analyze / plan / edit` 三种模式均可稳定执行
-2. planner 即使面对模糊任务，也能输出可审查的结构化计划
-3. dry-run 能稳定输出拟议修改与验证步骤，且不产生副作用
-4. 非 dry-run 下，写权限与 shell 权限都必须经过审批
-5. patch 失败、验证失败、策略拒绝三类主路径都可稳定终止
-6. repeated failure 能被识别，不产生无限回环
-7. workflow、patch、policy、router、approval、verifier 至少具备最小集成测试
-8. 输出结果包含：目标文件、实际修改、验证结果、剩余风险
+状态：已达成
 
-若上述条件达成，则本项目就不再只是“具备多个节点的 demo”，而是一个已经具备安全边界、状态机闭环与持续演进基础的本地 coding assistant。
+标志：
+
+- 主图闭环已存在
+- 安全默认值已存在
+- 审批恢复已存在
+- patch / verify / diagnose / router 已打通
+
+### Milestone 1：Alpha Hardening
+
+状态：进行中
+
+目标：
+
+- 提升计划质量
+- 强化验证安全
+- 补齐更稳健的 failure signature
+- 收敛 legacy 模块边界
+
+### Milestone 2：Model-assisted Planning Alpha
+
+状态：待开始
+
+目标：
+
+- 模型辅助 plan 生成
+- 模糊任务的可执行率提升
+- planner schema 稳定化
+
+### Milestone 3：Richer Context Alpha
+
+状态：待开始
+
+目标：
+
+- symbol-level 摘要
+- 更好的候选文件召回
+- 更高质量的 analyze 输出
+
+### Milestone 4：Replay & Operations Alpha
+
+状态：待开始
+
+目标：
+
+- 运行回放
+- 失败复盘
+- run 历史分析与可观测增强
+
+---
+
+## 15. 开放问题
+
+1. planner 何时接入真实模型，以及如何保持 deterministic fallback？
+2. verifier 是否应彻底移除 `shell=True`，改为受控 subprocess 参数执行？
+3. `analyze` 模式是否需要独立于 `plan` 的输出 schema 与 finish summary？
+4. `wlanggraph/utils/*` 是保留兼容层还是尽快迁移/下线？
+5. failure signature 是否需要纳入更多 patch / stderr 归一化特征？
+6. context 层下一步应先做 symbol 摘要，还是先做更强的关键词/路径召回？
+7. custom verification command 的跨平台 quoting / escaping 应由谁负责？
+
+---
+
+## 16. 下一阶段 Alpha 退出标准
+
+当以下条件满足时，可认为项目从“workflow alpha”进入“可持续迭代的 coding assistant alpha”：
+
+1. 对中小型 Python 仓库，`analyze / plan / edit` 三种模式都可稳定运行
+2. 对模糊自然语言任务，planner 能稳定产出可审查的结构化 plan
+3. 至少一部分模糊编辑任务可在非 dry-run 下转化为可执行 patch plan
+4. 非 dry-run 下，写权限与 shell 权限都必须经过明确审批
+5. verifier 对 preset 与 custom command 的安全边界明确、可测试
+6. repeated failure 与无进展失败都能被识别，避免无限回环
+7. workflow、policy、patch、verifier、router 至少具备稳定的最小集成测试
+8. 每个 run 都能输出清晰 summary，并能回放关键节点轨迹
+9. 主流程不再依赖 legacy `utils/*`，或 legacy 层被明确隔离为兼容区域
+
+达到上述标准后，本项目才可被视为一个真正可持续演进的本地 coding assistant，而不只是一个具备多节点的工作流 demo。

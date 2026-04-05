@@ -56,6 +56,14 @@ def _build_failure_signature_payload(
     }
 
 
+def _build_progress_signature_payload(state: GraphState) -> dict[str, object]:
+    return {
+        "selected_files_hash": state.get("selected_files_hash"),
+        "plan_hash": state.get("plan_hash"),
+        "target_files": list(state.get("plan", {}).get("target_files", [])),
+    }
+
+
 def diagnose_node(state: GraphState) -> GraphState:
     if state.get("status") == "policy_denied":
         diagnosis = state.get("last_diagnosis") or {
@@ -76,9 +84,16 @@ def diagnose_node(state: GraphState) -> GraphState:
 
     failure_signature_payload = _build_failure_signature_payload(state, diagnosis)
     failure_signature = stable_hash(failure_signature_payload)
+    progress_signature_payload = _build_progress_signature_payload(state)
+    progress_signature = stable_hash(progress_signature_payload)
     same_failure_count = (
         state.get("same_failure_count", 0) + 1
         if failure_signature == state.get("failure_signature")
+        else 1
+    )
+    no_progress_count = (
+        state.get("no_progress_count", 0) + 1
+        if progress_signature == state.get("progress_signature")
         else 1
     )
 
@@ -88,14 +103,26 @@ def diagnose_node(state: GraphState) -> GraphState:
             "reason": diagnosis["reason"],
         }
         failure_signature = stable_hash(diagnosis)
+    elif no_progress_count >= 2 and state.get("retry_count", 0) > 0:
+        diagnosis = {
+            "kind": "no_progress_failure",
+            "reason": (
+                "Workflow retried without changing the selected context or plan. "
+                f"Latest failure: {diagnosis['reason']}"
+            ),
+        }
+        failure_signature = stable_hash(diagnosis)
 
     return {
         "last_diagnosis": {
             **diagnosis,
             "signature_basis": failure_signature_payload,
+            "progress_basis": progress_signature_payload,
         },
         "failure_signature": failure_signature,
         "same_failure_count": same_failure_count,
+        "progress_signature": progress_signature,
+        "no_progress_count": no_progress_count,
         "status": "diagnosed",
         "messages": [f"Diagnose classified failure as {diagnosis['kind']}."],
         "trace_events": [
@@ -103,7 +130,11 @@ def diagnose_node(state: GraphState) -> GraphState:
                 "diagnose",
                 f"Diagnosed failure as {diagnosis['kind']}.",
                 status="diagnosed",
-                details=diagnosis,
+                details={
+                    **diagnosis,
+                    "same_failure_count": same_failure_count,
+                    "no_progress_count": no_progress_count,
+                },
             )
         ],
     }

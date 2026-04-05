@@ -103,6 +103,9 @@ def verifier_node(state: GraphState) -> GraphState:
     next_round = state.get("verify_round", 0) + 1
     commands = list(state.get("plan", {}).get("verification", []))
     command_entries = _policy_command_entries(state, commands)
+    policy_issues = list(
+        (state.get("plan", {}).get("verification_policy") or {}).get("issues", [])
+    )
 
     unsafe_commands = [
         str(entry["normalized_command"])
@@ -110,6 +113,11 @@ def verifier_node(state: GraphState) -> GraphState:
         if not entry["is_safe"]
     ]
     if unsafe_commands:
+        failure_reason = (
+            policy_issues[0]
+            if policy_issues
+            else "Verification plan contains unsupported shell control operators."
+        )
         return {
             "verify_round": next_round,
             "verification_results": [
@@ -129,8 +137,11 @@ def verifier_node(state: GraphState) -> GraphState:
             "messages": ["Verification blocked because one or more commands are unsafe."],
             "last_error": {
                 "kind": "verification_command_not_allowed",
-                "reason": "Verification plan contains unsupported shell control operators.",
-                "details": {"commands": unsafe_commands},
+                "reason": failure_reason,
+                "details": {
+                    "commands": unsafe_commands,
+                    "issues": policy_issues,
+                },
             },
             "trace_events": [
                 build_trace_event(

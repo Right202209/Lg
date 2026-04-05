@@ -12,13 +12,27 @@ from langgraph.types import Command
 try:
     from .agent import build_agent
     from .config import build_run_config
-    from .observability import write_trace_file
+    from .observability import (
+        compare_trace_summaries,
+        format_trace_comparison,
+        format_trace_replay,
+        load_trace_payload,
+        summarize_trace_payload,
+        write_trace_file,
+    )
     from .persistence import create_checkpointer
     from .state import build_initial_state
 except ImportError:
     from wlanggraph.agent import build_agent
     from wlanggraph.config import build_run_config
-    from wlanggraph.observability import write_trace_file
+    from wlanggraph.observability import (
+        compare_trace_summaries,
+        format_trace_comparison,
+        format_trace_replay,
+        load_trace_payload,
+        summarize_trace_payload,
+        write_trace_file,
+    )
     from wlanggraph.persistence import create_checkpointer
     from wlanggraph.state import build_initial_state
 
@@ -68,6 +82,34 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--trace-path",
         help="Optional JSON trace output path.",
+    )
+    parser.add_argument(
+        "--max-files-changed",
+        type=int,
+        default=5,
+        help="Maximum number of files a non-dry-run patch plan may modify.",
+    )
+    parser.add_argument(
+        "--max-patch-operations",
+        type=int,
+        default=20,
+        help="Maximum number of patch operations allowed in a non-dry-run plan.",
+    )
+    parser.add_argument(
+        "--max-file-write-bytes",
+        type=int,
+        default=200_000,
+        help="Maximum estimated bytes a non-dry-run plan may write to any single file.",
+    )
+    parser.add_argument(
+        "--replay-trace",
+        help="Replay a previously saved trace JSON instead of running a new workflow.",
+    )
+    parser.add_argument(
+        "--compare-traces",
+        nargs=2,
+        metavar=("LEFT_TRACE", "RIGHT_TRACE"),
+        help="Compare two previously saved trace JSON files.",
     )
     parser.add_argument(
         "--thread-id",
@@ -155,6 +197,25 @@ def _print_human_result(result: dict[str, Any]) -> None:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
+    if args.compare_traces:
+        left_path, right_path = args.compare_traces
+        comparison = compare_trace_summaries(
+            summarize_trace_payload(load_trace_payload(left_path)),
+            summarize_trace_payload(load_trace_payload(right_path)),
+        )
+        if args.json:
+            print(json.dumps(comparison, ensure_ascii=False, indent=2, default=str))
+            return
+        print(format_trace_comparison(comparison))
+        return
+    if args.replay_trace:
+        replay_summary = summarize_trace_payload(load_trace_payload(args.replay_trace))
+        if args.json:
+            print(json.dumps(replay_summary, ensure_ascii=False, indent=2, default=str))
+            return
+        print(format_trace_replay(replay_summary))
+        return
+
     task = args.task
     if not task:
         try:
@@ -173,6 +234,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         trace_path=args.trace_path,
         verify_preset=args.verify_preset,
         verify_commands=args.verify_command,
+        max_files_changed=args.max_files_changed,
+        max_patch_operations=args.max_patch_operations,
+        max_file_write_bytes=args.max_file_write_bytes,
     )
     checkpointer = create_checkpointer(
         kind=args.checkpointer,

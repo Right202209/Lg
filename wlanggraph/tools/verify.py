@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 import subprocess
 from time import perf_counter
 
@@ -13,7 +14,7 @@ VERIFY_PRESETS = {
     "fast": ("ruff check .", "mypy wlanggraph"),
     "none": (),
 }
-UNSAFE_CONTROL_TOKENS = ("&&", "||", "|", ";")
+UNSAFE_CONTROL_TOKENS = ("&&", "||", "|", ";", ">", "<", "&")
 
 
 def normalize_verification_command(command: str) -> str:
@@ -50,6 +51,71 @@ def resolve_verification_commands(
     return tuple(preset_commands)
 
 
+def _find_unquoted_control_tokens(command: str) -> list[str]:
+    found_tokens: list[str] = []
+    in_single_quote = False
+    in_double_quote = False
+    index = 0
+
+    while index < len(command):
+        char = command[index]
+
+        if char == "\\" and in_double_quote and index + 1 < len(command):
+            index += 2
+            continue
+        if char == "'" and not in_double_quote:
+            in_single_quote = not in_single_quote
+            index += 1
+            continue
+        if char == '"' and not in_single_quote:
+            in_double_quote = not in_double_quote
+            index += 1
+            continue
+        if not in_single_quote and not in_double_quote:
+            matched_token = next(
+                (
+                    token
+                    for token in UNSAFE_CONTROL_TOKENS
+                    if command.startswith(token, index)
+                ),
+                None,
+            )
+            if matched_token is not None:
+                if matched_token not in found_tokens:
+                    found_tokens.append(matched_token)
+                index += len(matched_token)
+                continue
+
+        index += 1
+
+    return found_tokens
+
+
+def _parse_verification_command(command: str) -> dict[str, object]:
+    normalized_command = normalize_verification_command(command)
+    blocked_tokens = _find_unquoted_control_tokens(normalized_command)
+    parse_error: str | None = None
+    argv: list[str] = []
+
+    if not blocked_tokens:
+        try:
+            argv = shlex.split(normalized_command, posix=True)
+        except ValueError as exc:
+            parse_error = (
+                "Verification command could not be parsed without shell semantics: "
+                f"{exc}"
+            )
+
+    if not blocked_tokens and not argv and parse_error is None:
+        parse_error = "Verification command is empty."
+
+    return {
+        "argv": argv,
+        "blocked_tokens": blocked_tokens,
+        "parse_error": parse_error,
+    }
+
+
 def inspect_verification_command(
     command: str,
     *,
@@ -57,22 +123,37 @@ def inspect_verification_command(
 ) -> dict[str, object]:
     normalized_command = normalize_verification_command(command)
     command_kind = classify_verification_command(normalized_command)
-    blocked_tokens = [token for token in UNSAFE_CONTROL_TOKENS if token in normalized_command]
+    parse_result = _parse_verification_command(normalized_command)
+    blocked_tokens = list(parse_result["blocked_tokens"])
+    parse_error = parse_result["parse_error"]
+    argv = [str(part) for part in parse_result["argv"]]
     issues: list[str] = []
     if blocked_tokens:
         issues.append(
             f"Verification commands may not contain shell control operators: {', '.join(blocked_tokens)}"
         )
+    if parse_error:
+        issues.append(str(parse_error))
     if command_kind == "custom":
         issues.append("Custom verification command requires explicit review.")
 
     return {
         "command": command,
         "normalized_command": normalized_command,
+        "argv": argv,
+        "executable": argv[0] if argv else "",
+        "uses_shell": False,
+        "parse_error": parse_error,
         "kind": command_kind,
         "source": source,
-        "risk_level": "medium" if command_kind == "custom" else "low",
-        "is_safe": not blocked_tokens,
+        "risk_level": (
+            "high"
+            if blocked_tokens or parse_error
+            else "medium"
+            if command_kind == "custom"
+            else "low"
+        ),
+        "is_safe": not blocked_tokens and parse_error is None,
         "blocked_tokens": blocked_tokens,
         "issues": issues,
     }
@@ -98,6 +179,7 @@ def build_verification_policy(
     return {
         "preset": preset,
         "profile": profile,
+        "execution_mode": "direct_subprocess",
         "command_count": len(command_entries),
         "commands": command_entries,
         "requires_shell_approval": bool(command_entries),
@@ -113,16 +195,32 @@ def run_verification_commands(
 ) -> list[dict[str, str | int]]:
     results: list[dict[str, str | int]] = []
     for command in commands:
-        normalized_command = normalize_verification_command(command)
-        command_kind = classify_verification_command(command)
+        command_entry = inspect_verification_command(command, source="runtime")
+        normalized_command = str(command_entry["normalized_command"])
+        command_kind = str(command_entry["kind"])
+        argv = [str(part) for part in command_entry["argv"]]
         started_at = perf_counter()
+        if not command_entry["is_safe"]:
+            results.append(
+                {
+                    "command": command,
+                    "normalized_command": normalized_command,
+                    "kind": command_kind,
+                    "status": "blocked",
+                    "returncode": -1,
+                    "stdout": "",
+                    "stderr": str(command_entry["parse_error"] or ""),
+                    "duration_ms": int((perf_counter() - started_at) * 1000),
+                }
+            )
+            continue
         try:
             completed = subprocess.run(
-                command,
+                argv,
                 cwd=workspace_root,
                 capture_output=True,
                 text=True,
-                shell=True,
+                shell=False,
             )
         except OSError as exc:
             results.append(

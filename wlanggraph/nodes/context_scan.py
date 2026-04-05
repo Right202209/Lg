@@ -7,10 +7,13 @@ from ..state.schema import GraphState, stable_hash
 
 def context_scan_node(state: GraphState) -> GraphState:
     next_round = state.get("context_round", 0) + 1
+    focus_roles = list(state.get("plan", {}).get("missing_context_roles", []))
     context = build_repo_context(
         state["workspace_root"],
         state["task_goal"],
         round_index=next_round,
+        focus_roles=focus_roles,
+        previous_selected_files=list(state.get("selected_files", [])),
     )
     return {
         "context_round": next_round,
@@ -31,6 +34,7 @@ def context_scan_node(state: GraphState) -> GraphState:
                 status="context_scanned",
                 details={
                     "round": next_round,
+                    "focus_roles": focus_roles,
                     "selected_files": list(context["selected_files"]),
                 },
             )
